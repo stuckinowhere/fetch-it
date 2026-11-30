@@ -367,7 +367,7 @@ public sealed class GofileService
     internal static SocketsHttpHandler CreateHandler(bool cookies)
     {
         var handler = HttpFetch.CreateHandler(
-            maxConnectionsPerServer: GalleryDlService.DirectParallel,
+            maxConnectionsPerServer: ParallelStore.Files,
             decompression: DecompressionMethods.All);
         handler.ConnectTimeout = TimeSpan.FromSeconds(3);
         handler.EnableMultipleHttp2Connections = false;

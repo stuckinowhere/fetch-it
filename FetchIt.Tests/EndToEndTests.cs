@@ -52,12 +52,13 @@ public class EndToEndTests(ITestOutputHelper output)
             Assert.Contains("zoo", vm.Title, StringComparison.OrdinalIgnoreCase);
 
             await vm.DownloadCommand.ExecuteAsync(null);
-            output.WriteLine($"status: {vm.StatusText} | error: {vm.StatusIsError} | alerts: {string.Join(" / ", ui.Alerts)}");
+            var job = Assert.Single(vm.Downloads);
+            await job.Finished;
+            output.WriteLine($"status: {job.StatusText} | state: {job.State} | alerts: {string.Join(" / ", ui.Alerts)}");
             Assert.Empty(ui.Alerts);
-            Assert.True(vm.ShowStatus);
-            Assert.False(vm.StatusIsError);
-            Assert.True(vm.ShowOpenFolder);
-            Assert.StartsWith("Saved to ", vm.StatusText, StringComparison.Ordinal);
+            Assert.Equal(JobState.Done, job.State);
+            Assert.True(job.ShowOpenFolder);
+            Assert.StartsWith("Saved to ", job.StatusText, StringComparison.Ordinal);
 
             var files = Directory.GetFiles(folder);
             foreach (var file in files)

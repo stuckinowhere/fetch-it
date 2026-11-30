@@ -25,7 +25,6 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly MediaFetcher _fetcher;
     private CancellationTokenSource? _probeCts;
-    private CancellationTokenSource? _fetchCts;
     private int _probeVersion;
     private int _checkingUpdates;
     private double _viewportWidth;
@@ -63,10 +62,6 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _folderLabel = L.Downloads;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyHint))]
-    [NotifyPropertyChangedFor(nameof(DownloadLabel))]
-    private bool _isBusy;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowEmptyHint))]
     [NotifyPropertyChangedFor(nameof(FetchLabel))]
     [NotifyPropertyChangedFor(nameof(CanDownload))]
     private bool _isProbing;
@@ -75,18 +70,26 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _progress;
     [ObservableProperty] private string _progressText = "";
 
-    /// <summary>Inline result line under the preview: "Saved to Downloads." plus Open folder.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowOpenFolder))]
-    private bool _showStatus;
-    [ObservableProperty] private string _statusText = "";
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowOpenFolder))]
-    private bool _statusIsError;
+    /// <summary>Every link being saved or already saved in this run of the app, newest first.</summary>
+    public ObservableCollection<DownloadJob> Downloads { get; } = [];
+    public bool HasDownloads => Downloads.Count > 0;
 
-    [ObservableProperty] private bool _showSeparate;
-    private IReadOnlyList<string> _savedNames = [];
-    private string _savedFolder = "";
+    public IReadOnlyList<int> FileChoices => ParallelStore.FileChoices;
+    public IReadOnlyList<int> LinkChoices => ParallelStore.LinkChoices;
+
+    /// <summary>Files of one link saved at the same time.</summary>
+    [ObservableProperty] private int _filesAtOnce = ParallelStore.Files;
+
+    /// <summary>Links saved at the same time; the rest wait in the list.</summary>
+    [ObservableProperty] private int _linksAtOnce = ParallelStore.Links;
+
+    partial void OnFilesAtOnceChanged(int value) => ParallelStore.Save(value, LinksAtOnce);
+
+    partial void OnLinksAtOnceChanged(int value)
+    {
+        ParallelStore.Save(FilesAtOnce, value);
+        StartWaitingJobs();
+    }
 
     [ObservableProperty] private bool _isDark;
     [ObservableProperty] private bool _isSignedIn;
@@ -94,12 +97,14 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _tileImageHeight = 180;
 
     public MediaProbe? Probe { get; private set; }
-    public bool ShowEmptyHint => !HasPreview && !IsProbing && !IsBusy;
+    public bool ShowEmptyHint => !HasPreview && !IsProbing;
     public bool IsSinglePreview => HasPreview && PreviewCards.Count == 1;
     public bool HasManyPreviews => PreviewCards.Count > 1;
     public PreviewCard? Hero => PreviewCards.Count == 1 ? PreviewCards[0] : null;
-    public string FetchLabel => IsProbing ? L.Stop : L.Fetch;
-    public string DownloadLabel => IsBusy ? L.Stop : L.Download;
+    public string FetchLabel => IsProbing
+        ? L.Stop
+        : SplitLinks(Url).Count is > 1 and var many ? L.Format("Download {0}", many) : L.Fetch;
+    public string DownloadLabel => L.Download;
     public bool CanDownload => HasPreview && Probe is not null && !IsProbing && (!CanSelect || SelectedCount > 0);
 
     /// <summary>The list has several files and Download saves them one by one.</summary>
@@ -153,15 +158,14 @@ public partial class MainViewModel : ObservableObject
         var marked = PreviewCards.Where(card => card.IsSelected).Select(card => card.Item).ToHashSet();
         return probe.WithItems(probe.Items.Where(marked.Contains).ToList());
     }
-    public bool ShowOpenFolder => ShowStatus && !StatusIsError;
 
+    // A new link stops the reading of the old one. Downloads in the list go on.
     partial void OnUrlChanged(string value)
     {
         _probeCts?.Cancel();
-        _savedFolder = "";
         ClearResult();
         HideWork();
-        HideStatus();
+        OnPropertyChanged(nameof(FetchLabel));
     }
 
     [RelayCommand]
@@ -171,12 +175,11 @@ public partial class MainViewModel : ObservableObject
             IsDark = ThemeStore.Toggle(app);
     }
 
-    [RelayCommand]
-    private void OpenFolder()
+    private void OpenFolder(DownloadJob job)
     {
         try
         {
-            var folder = _savedFolder.Length > 0 ? _savedFolder : FolderPath;
+            var folder = job.Folder.Length > 0 ? job.Folder : FolderPath;
             if (!Directory.Exists(folder))
                 return;
             Process.Start(new ProcessStartInfo
@@ -246,7 +249,6 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnFolderPathChanged(string value)
     {
-        _savedFolder = "";
         FolderLabel = FolderDisplay(value);
         FolderStore.Save(value);
     }
@@ -268,11 +270,16 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task FetchAsync()
     {
-        if (IsBusy)
-            return;
         if (IsProbing)
         {
             _probeCts?.Cancel();
+            return;
+        }
+
+        var links = SplitLinks(Url);
+        if (links.Count > 1)
+        {
+            await QueueLinksAsync(links);
             return;
         }
 
@@ -291,7 +298,6 @@ public partial class MainViewModel : ObservableObject
 
         var requested = Url.Trim();
         IsProbing = true;
-        HideStatus();
         ShowWork("Reading link…", indeterminate: true);
         AppLog.Info($"fetch {AppLog.SafeUrl(Url)}");
         try
@@ -332,12 +338,6 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task DownloadAsync()
     {
-        if (IsBusy)
-        {
-            _fetchCts?.Cancel();
-            return;
-        }
-
         if (Probe is null || !HasPreview)
         {
             await FailAsync("Fetch first.");
@@ -384,53 +384,166 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        // The download goes to the list, and the link box is free for the next link.
+        var url = Url.Trim();
+        if (IsInTheList(url))
+            return;
+        var chosenProbe = probe;
+        Enqueue(url, probe.Title, "Saving…", (job, token) => SaveAsync(job, chosenProbe, token));
+        StartWaitingJobs();
+    }
+
+    /// <summary>Several links typed or pasted together, split at the spaces and line ends.</summary>
+    internal static IReadOnlyList<string> SplitLinks(string? text)
+        => (text ?? "")
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(part => MediaRouter.TryParseHttpUrl(part, out _))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// Several links go straight to the list, with no preview: each one is read
+    /// and then saved whole, at the first quality the site offers.
+    /// </summary>
+    private async Task QueueLinksAsync(IReadOnlyList<string> links)
+    {
+        try
+        {
+            // One sign-in for all of them, before any starts.
+            foreach (var link in links)
+                await EnsureInstagramSessionAsync(link, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            HideWork();
+            await FailAsync(Short(ex.Message));
+            return;
+        }
+
+        HideWork();
+        AppLog.Info($"queue {links.Count} links");
+        foreach (var link in links)
+        {
+            if (!IsInTheList(link))
+                Enqueue(link, ShortLink(link), "Reading link…", ReadThenSaveAsync);
+        }
+
+        Url = "";
+        StartWaitingJobs();
+    }
+
+    private readonly object _jobGate = new();
+    private bool _separating;
+
+    private bool IsInTheList(string url)
+        => Downloads.Any(job => job.IsActive && string.Equals(job.Url, url, StringComparison.Ordinal));
+
+    /// <summary>Adds a waiting row at the top of the list. StartWaitingJobs starts it.</summary>
+    internal DownloadJob Enqueue(
+        string url,
+        string title,
+        string firstStatus,
+        Func<DownloadJob, CancellationToken, Task<string>> work)
+    {
+        var job = new DownloadJob(
+            url,
+            string.IsNullOrWhiteSpace(title) ? ShortLink(url) : title,
+            firstStatus,
+            work,
+            OpenFolder,
+            SeparateAsync,
+            RemoveJob)
+        {
+            Folder = SaveFolderFor(FolderPath, url)
+        };
+        Downloads.Insert(0, job);
+        OnPropertyChanged(nameof(HasDownloads));
+        return job;
+    }
+
+    private void RemoveJob(DownloadJob job)
+    {
+        Downloads.Remove(job);
+        OnPropertyChanged(nameof(HasDownloads));
+    }
+
+    /// <summary>Starts the oldest waiting links until as many run as the setting allows.</summary>
+    internal void StartWaitingJobs()
+    {
+        lock (_jobGate)
+        {
+            while (Downloads.Count(job => job.State == JobState.Running) < LinksAtOnce
+                   && Downloads.LastOrDefault(job => job.State == JobState.Waiting) is { } next)
+                _ = RunJobAsync(next);
+        }
+    }
+
+    private async Task RunJobAsync(DownloadJob job)
+    {
+        job.Begin();
+        AppLog.Info($"download {AppLog.SafeUrl(job.Url)} -> {job.Folder}");
+        try
+        {
+            var message = await job.Work(job, job.Cancel.Token);
+            job.End(JobState.Done, message);
+        }
+        catch (OperationCanceledException)
+        {
+            job.End(JobState.Stopped, L.T("Stopped."));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error($"download failed for {AppLog.SafeUrl(job.Url)}", ex);
+            job.End(JobState.Failed, L.Translate(Short(ex.Message)));
+        }
+        finally
+        {
+            StartWaitingJobs();
+        }
+    }
+
+    private async Task<string> ReadThenSaveAsync(DownloadJob job, CancellationToken token)
+    {
+        AppLog.Info($"fetch {AppLog.SafeUrl(job.Url)}");
+        MediaProbe probe;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(ProbeSeconds(job.Url)));
+            try
+            {
+                probe = await _fetcher.ProbeAsync(job.Url, job.Progress, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new InvalidOperationException(ProbeTimeoutMessage(job.Url));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(probe.Title))
+            job.Title = probe.Title;
+        if (probe.Qualities.Count > 1)
+            probe = OkRuService.WithSelectedQuality(probe, probe.Qualities[0].Url);
+        job.Progress.Report(new FetchProgress { Status = "Saving…" });
+        return await SaveAsync(job, probe, token);
+    }
+
+    /// <summary>Saves the list and returns the line the row shows when it is done.</summary>
+    private async Task<string> SaveAsync(DownloadJob job, MediaProbe probe, CancellationToken token)
+    {
         var duplicate = ChoiceFor(probe);
-        var target = SaveFolderFor(FolderPath, Url);
-        var existing = SaveClash.ExistingNames(target, probe);
+        var existing = SaveClash.ExistingNames(job.Folder, probe);
         if (existing.Count > 0)
             AppLog.Info($"already saved: {existing.Count} of {probe.FileCount}; choice {duplicate}");
         if (IsAllSaved(probe, existing.Count, duplicate))
         {
-            _savedFolder = target;
-            ShowOk(L.Format("Already saved in {0}.", FolderDisplay(target)));
-            OfferSeparate(probe);
-            return;
+            job.SavedNames = existing;
+            return L.Format("Already saved in {0}.", FolderDisplay(job.Folder));
         }
 
-        IsBusy = true;
-        HideStatus();
-        ShowWork("Saving…", indeterminate: true);
-
-        var previous = _fetchCts;
-        previous?.Cancel();
-        var cts = new CancellationTokenSource();
-        _fetchCts = cts;
-        previous?.Dispose();
-        var token = cts.Token;
-        AppLog.Info($"download {AppLog.SafeUrl(Url)} -> {target}");
-
-        try
-        {
-            var note = await _fetcher.DownloadAsync(probe, Url.Trim(), target, UiProgress(), duplicate, token);
-            HideWork();
-            _savedFolder = target;
-            ShowOk(note is null ? L.Format("Saved to {0}.", FolderDisplay(target)) : L.Translate(note));
-            OfferSeparate(probe);
-        }
-        catch (OperationCanceledException)
-        {
-            HideWork();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error($"download failed for {AppLog.SafeUrl(Url)}", ex);
-            HideWork();
-            await FailAsync(Short(ex.Message));
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        var note = await _fetcher.DownloadAsync(probe, job.Url, job.Folder, job.Progress, duplicate, token);
+        // Only what this download saved: the folder also holds the user's other files.
+        job.SavedNames = SaveClash.ExistingNames(job.Folder, probe);
+        return note is null ? L.Format("Saved to {0}.", FolderDisplay(job.Folder)) : L.Translate(note);
     }
 
     /// <summary>
@@ -465,54 +578,42 @@ public partial class MainViewModel : ObservableObject
             ? Path.Combine(folder, MediaRouter.SanitizeFolderName(user))
             : folder;
 
-    // Only what this download saved: the folder also holds the user's other files.
-    private void OfferSeparate(MediaProbe probe)
+    /// <summary>Moves the files of a finished download that show no people to their own folder.</summary>
+    private async Task SeparateAsync(DownloadJob job)
     {
-        _savedNames = SaveClash.ExistingNames(_savedFolder, probe);
-        ShowSeparate = _savedNames.Count > 1;
-    }
-
-    [RelayCommand(AllowConcurrentExecutions = true)]
-    private async Task SeparateAsync()
-    {
-        if (IsBusy || _savedNames.Count == 0)
+        // One at a time: the detector is heavy.
+        if (_separating || job.State != JobState.Done || job.SavedNames.Count == 0)
             return;
 
-        var previous = _fetchCts;
-        previous?.Cancel();
-        var cts = new CancellationTokenSource();
-        _fetchCts = cts;
-        previous?.Dispose();
-
-        IsBusy = true;
-        HideStatus();
-        ShowWork("Getting the people detector…", indeterminate: true);
+        _separating = true;
+        job.Begin("Getting the people detector…");
         try
         {
-            var outcome = await PeopleSorter.SeparateAsync(_savedFolder, _savedNames, UiProgress(), cts.Token);
-            HideWork();
+            var outcome = await PeopleSorter.SeparateAsync(job.Folder, job.SavedNames, job.Progress, job.Cancel.Token);
+            // The names are stale now: some files moved.
+            job.SavedNames = [];
             var message = L.Format("Moved to {0}: {1}.", L.WithoutPeople, outcome.Moved);
-            ShowOk(outcome.Unread > 0 ? $"{message} {L.Format("Could not read: {0}.", outcome.Unread)}" : message);
+            job.End(JobState.Done, outcome.Unread > 0 ? $"{message} {L.Format("Could not read: {0}.", outcome.Unread)}" : message);
         }
         catch (OperationCanceledException)
         {
-            HideWork();
+            job.End(JobState.Stopped, L.T("Stopped."));
         }
         catch (Exception ex)
         {
             AppLog.Error("people check failed", ex);
-            HideWork();
-            await FailAsync(Short(ex.Message));
+            job.End(JobState.Failed, L.Translate(Short(ex.Message)));
         }
         finally
         {
-            IsBusy = false;
+            _separating = false;
+            StartWaitingJobs();
         }
     }
 
     public async Task PasteIfEmptyAsync()
     {
-        if (!string.IsNullOrWhiteSpace(Url) || Ui is null || _askingPaste || IsBusy || IsProbing)
+        if (!string.IsNullOrWhiteSpace(Url) || Ui is null || _askingPaste || IsProbing)
             return;
 
         var clip = await Ui.ReadClipboardAsync();
@@ -540,9 +641,10 @@ public partial class MainViewModel : ObservableObject
     /// <summary>A link dropped onto the window: fill the box and start reading it.</summary>
     public Task AcceptDroppedLinkAsync(string? text)
     {
-        if (!MediaRouter.TryParseHttpUrl(text, out _) || IsBusy)
+        var links = SplitLinks(text);
+        if (links.Count == 0)
             return Task.CompletedTask;
-        Url = text!.Trim();
+        Url = string.Join(' ', links);
         return FetchCommand.ExecuteAsync(null);
     }
 
@@ -625,21 +727,6 @@ public partial class MainViewModel : ObservableObject
         ProgressIsIndeterminate = false;
         Progress = 0;
         ProgressText = "";
-    }
-
-    private void ShowOk(string message)
-    {
-        StatusText = message;
-        StatusIsError = false;
-        ShowStatus = true;
-    }
-
-    private void HideStatus()
-    {
-        ShowStatus = false;
-        ShowSeparate = false;
-        StatusText = "";
-        StatusIsError = false;
     }
 
     internal void ApplyProbe(MediaProbe probe)

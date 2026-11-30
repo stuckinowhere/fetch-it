@@ -130,7 +130,7 @@ public partial class MainWindow : Window, IUiHost
         try
         {
             var text = e.DataTransfer.TryGetText();
-            if (MediaRouter.TryParseHttpUrl(text, out _))
+            if (MainViewModel.SplitLinks(text).Count > 0)
                 return text!.Trim();
         }
         catch
@@ -153,6 +153,30 @@ public partial class MainWindow : Window, IUiHost
             return;
         e.Handled = true;
         await vm.AcceptDroppedLinkAsync(link);
+    }
+
+    /// <summary>
+    /// The link box has one line, and a plain paste would drop the line ends
+    /// between several links. They go in with a space between them.
+    /// </summary>
+    private async void OnLinkPasting(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is not TextBox box || DataContext is not MainViewModel vm)
+            return;
+        e.Handled = true;
+        var text = await ReadClipboardAsync();
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var links = MainViewModel.SplitLinks(text);
+        if (links.Count > 1)
+        {
+            vm.Url = string.Join(' ', links);
+            box.CaretIndex = vm.Url.Length;
+            return;
+        }
+
+        box.SelectedText = text.ReplaceLineEndings(" ").Trim();
     }
 
     private void ShowExisting()

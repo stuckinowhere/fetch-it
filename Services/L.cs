@@ -62,6 +62,10 @@ public static class L
     public static string Download => T("Download");
     public static string OpenFolder => T("Open folder");
     public static string SeparateNoPeople => T("Set aside without people");
+    public static string ParallelTip => T("Simultaneous downloads");
+    public static string FilesAtOnce => T("Files at once");
+    public static string LinksAtOnce => T("Links at once");
+    public static string RemoveFromList => T("Remove from the list");
     public static string SelectAll => T("Select all");
     public static string SelectNone => T("Select none");
     public static string WithoutPeople => T("Without people");
@@ -170,6 +174,13 @@ public static class L
         ["Saved to {0}."] = "Guardado en {0}.",
         ["Already saved in {0}."] = "Ya guardado en {0}.",
         ["{0} of {1} selected"] = "{0} de {1} seleccionados",
+        ["Simultaneous downloads"] = "Descargas simultáneas",
+        ["Files at once"] = "Archivos a la vez",
+        ["Links at once"] = "Enlaces a la vez",
+        ["Remove from the list"] = "Quitar de la lista",
+        ["Waiting…"] = "En espera…",
+        ["Stopped."] = "Detenido.",
+        ["Download {0}"] = "Descargar {0}",
         ["Select all"] = "Marcar todos",
         ["Select none"] = "Desmarcar todos",
         ["The connection went quiet. Try again."] = "La conexión dejó de responder. Inténtalo de nuevo.",

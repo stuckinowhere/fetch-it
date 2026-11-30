@@ -248,8 +248,6 @@ public sealed class GalleryDlService
     // A post can mix photos and video; the photos already came from the list.
     internal const string VideosOnlyFilter = "extension not in ('jpg', 'jpeg', 'png', 'webp', 'heic', 'gif')";
 
-    internal const int DirectParallel = 4;
-
     private const int MaxLoggedFailures = 20;
 
     internal static readonly TimeSpan ReadLimit = TimeSpan.FromMinutes(30);
@@ -307,7 +305,7 @@ public sealed class GalleryDlService
         CancellationToken cancellationToken,
         int grandTotal = 0)
     {
-        using var handler = HttpFetch.CreateHandler(maxConnectionsPerServer: DirectParallel);
+        using var handler = HttpFetch.CreateHandler(maxConnectionsPerServer: ParallelStore.Files);
         using var http = HttpFetch.CreateClient(handler, Timeout.InfiniteTimeSpan);
         var leftover = jobs.ToList();
         var total = jobs.Count;
@@ -366,7 +364,7 @@ public sealed class GalleryDlService
             leftover = failed.ToList();
         }
 
-        var firstParallel = total <= 1 ? 1 : Math.Min(DirectParallel, total);
+        var firstParallel = total <= 1 ? 1 : Math.Min(ParallelStore.Files, total);
         await AttemptAsync(leftover, firstParallel).ConfigureAwait(false);
         if (leftover.Count > 0)
             await AttemptAsync(leftover, 1).ConfigureAwait(false);

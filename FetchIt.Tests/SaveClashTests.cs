@@ -94,7 +94,7 @@ public class SaveClashTests
             var jobs = GalleryDlService.PlanDirectFiles(dest, probe, DuplicateChoice.Overwrite);
             Assert.Equal(3, jobs.Count);
             Assert.Equal(3, jobs.Select(j => j.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-            Assert.True(GalleryDlService.DirectParallel >= 2);
+            Assert.True(ParallelStore.DefaultFiles >= 2);
             Assert.Equal("https://example.com/a.jpg", jobs[0].Url);
         }
         finally
