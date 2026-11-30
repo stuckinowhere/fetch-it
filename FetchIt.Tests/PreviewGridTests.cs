@@ -248,6 +248,43 @@ public class PreviewGridTests
         }, CancellationToken.None);
 
     [Fact]
+    public async Task Each_download_has_its_own_row_with_named_buttons()
+        => await Session.Dispatch(() =>
+        {
+            var viewModel = new MainViewModel();
+            var window = new MainWindow { DataContext = viewModel };
+            window.Show();
+            try
+            {
+                viewModel.Enqueue("https://x.com/a/status/1", "first post", "Saving…", (_, _) => Task.FromResult("Saved."));
+                viewModel.Enqueue("https://x.com/a/status/2", "second post", "Saving…",
+                    (_, _) => new TaskCompletionSource<string>().Task);
+                viewModel.StartWaitingJobs();
+                Settle(window);
+
+                var shown = window.GetVisualDescendants().OfType<TextBlock>()
+                    .Where(text => text.IsEffectivelyVisible)
+                    .Select(text => text.Text)
+                    .ToList();
+                Assert.Contains("first post", shown);
+                Assert.Contains("second post", shown);
+                Assert.Contains("Saved.", shown);
+
+                var unnamed = window.GetVisualDescendants()
+                    .OfType<Button>()
+                    .Where(button => button.IsEffectivelyVisible)
+                    .Where(button => !button.GetVisualDescendants().OfType<TextBlock>().Any(text => !string.IsNullOrWhiteSpace(text.Text)))
+                    .Where(button => string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(button)))
+                    .ToList();
+                Assert.Empty(unnamed);
+            }
+            finally
+            {
+                window.Hide();
+            }
+        }, CancellationToken.None);
+
+    [Fact]
     public async Task A_new_column_count_keeps_every_tile()
         => await Session.Dispatch(() =>
         {

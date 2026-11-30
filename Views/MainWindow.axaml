@@ -72,6 +72,48 @@
                         </StackPanel>
                     </Button>
                     <Button Classes="Flat"
+                            Name="ParallelButton"
+                            Width="48"
+                            Height="48"
+                            Padding="0"
+                            ToolTip.Tip="{x:Static s:L.ParallelTip}"
+                            AutomationProperties.Name="{x:Static s:L.ParallelTip}">
+                        <icons:MaterialIcon Kind="Tune"
+                                            Width="26"
+                                            Height="26" />
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="panel">
+                                <Grid ColumnDefinitions="Auto,Auto"
+                                      RowDefinitions="Auto,Auto"
+                                      Margin="4">
+                                    <TextBlock Text="{x:Static s:L.FilesAtOnce}"
+                                               VerticalAlignment="Center"
+                                               FontSize="14"
+                                               FontWeight="Medium" />
+                                    <ComboBox Grid.Column="1"
+                                              Width="88"
+                                              Margin="16,0,0,0"
+                                              ItemsSource="{Binding FileChoices}"
+                                              SelectedItem="{Binding FilesAtOnce}"
+                                              AutomationProperties.Name="{x:Static s:L.FilesAtOnce}" />
+                                    <TextBlock Grid.Row="1"
+                                               Text="{x:Static s:L.LinksAtOnce}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,8,0,0"
+                                               FontSize="14"
+                                               FontWeight="Medium" />
+                                    <ComboBox Grid.Row="1"
+                                              Grid.Column="1"
+                                              Width="88"
+                                              Margin="16,8,0,0"
+                                              ItemsSource="{Binding LinkChoices}"
+                                              SelectedItem="{Binding LinksAtOnce}"
+                                              AutomationProperties.Name="{x:Static s:L.LinksAtOnce}" />
+                                </Grid>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Classes="Flat"
                             Width="48"
                             Height="48"
                             Padding="0"
@@ -118,6 +160,7 @@
                              PlaceholderText="https://"
                              AutomationProperties.Name="{x:Static s:L.LinkLabel}"
                              Text="{Binding Url}"
+                             PastingFromClipboard="OnLinkPasting"
                              VerticalAlignment="Center"
                              VerticalContentAlignment="Center">
                         <TextBox.KeyBindings>
@@ -130,7 +173,6 @@
                         Margin="16,0,0,0"
                         Height="56"
                         VerticalAlignment="Stretch"
-                        IsEnabled="{Binding IsBusy, Converter={x:Static BoolConverters.Not}}"
                         Command="{Binding FetchCommand}">
                     <TextBlock Text="{Binding FetchLabel}" />
                 </Button>
@@ -353,55 +395,112 @@
                            Foreground="{DynamicResource InkBrush}" />
             </StackPanel>
 
-            <!-- Inline result: no modal for a success, and a one-click way to the files. -->
-            <StackPanel Orientation="Horizontal"
-                        Spacing="16"
-                        IsVisible="{Binding ShowStatus}">
-                <TextBlock Text="{Binding StatusText}"
-                           AutomationProperties.LiveSetting="Polite"
-                           VerticalAlignment="Center"
-                           FontSize="14"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource SuccessBrush}"
-                           IsVisible="{Binding StatusIsError, Converter={x:Static BoolConverters.Not}}" />
-                <TextBlock Text="{Binding StatusText}"
-                           AutomationProperties.LiveSetting="Polite"
-                           VerticalAlignment="Center"
-                           FontSize="14"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource DangerBrush}"
-                           IsVisible="{Binding StatusIsError}" />
-                <Button Classes="Flat"
-                        Command="{Binding OpenFolderCommand}"
-                        IsVisible="{Binding ShowOpenFolder}"
-                        AutomationProperties.Name="{x:Static s:L.OpenFolder}"
-                        Cursor="Hand"
-                        Padding="12,0"
-                        Height="36">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <icons:MaterialIcon Kind="FolderOpen" Width="20" Height="20" />
-                        <TextBlock Text="{x:Static s:L.OpenFolder}"
-                                   VerticalAlignment="Center"
-                                   FontSize="14"
-                                   FontWeight="Bold" />
-                    </StackPanel>
-                </Button>
-                <Button Classes="Flat"
-                        Command="{Binding SeparateCommand}"
-                        IsVisible="{Binding ShowSeparate}"
-                        AutomationProperties.Name="{x:Static s:L.SeparateNoPeople}"
-                        Cursor="Hand"
-                        Padding="12,0"
-                        Height="36">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <icons:MaterialIcon Kind="AccountOff" Width="20" Height="20" />
-                        <TextBlock Text="{x:Static s:L.SeparateNoPeople}"
-                                   VerticalAlignment="Center"
-                                   FontSize="14"
-                                   FontWeight="Bold" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
+            <!-- One row for each link: its own progress, result and actions. No modal for a result. -->
+            <ScrollViewer MaxHeight="172"
+                          HorizontalScrollBarVisibility="Disabled"
+                          IsVisible="{Binding HasDownloads}">
+                <ItemsControl ItemsSource="{Binding Downloads}" Margin="0,0,16,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DownloadJob">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                                <StackPanel VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Text="{Binding Title}"
+                                               FontSize="14"
+                                               FontWeight="Bold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <ProgressBar Height="4"
+                                                 Minimum="0"
+                                                 Maximum="100"
+                                                 IsIndeterminate="{Binding IsIndeterminate}"
+                                                 Value="{Binding Percent}"
+                                                 Foreground="{DynamicResource InkBrush}"
+                                                 IsVisible="{Binding ShowBar}" />
+                                    <Panel>
+                                        <TextBlock Text="{Binding StatusText}"
+                                                   FontSize="13"
+                                                   FontWeight="Medium"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource MutedBrush}"
+                                                   IsVisible="{Binding IsQuiet}" />
+                                        <TextBlock Text="{Binding StatusText}"
+                                                   AutomationProperties.LiveSetting="Polite"
+                                                   FontSize="13"
+                                                   FontWeight="Bold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource SuccessBrush}"
+                                                   IsVisible="{Binding IsOk}" />
+                                        <TextBlock Text="{Binding StatusText}"
+                                                   AutomationProperties.LiveSetting="Polite"
+                                                   FontSize="13"
+                                                   FontWeight="Bold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource DangerBrush}"
+                                                   IsVisible="{Binding IsError}" />
+                                    </Panel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="16,0,0,0">
+                                    <Button Classes="Flat"
+                                            Command="{Binding OpenFolderCommand}"
+                                            IsVisible="{Binding ShowOpenFolder}"
+                                            Cursor="Hand"
+                                            Padding="12,0"
+                                            Height="36">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <icons:MaterialIcon Kind="FolderOpen" Width="20" Height="20" />
+                                            <TextBlock Text="{x:Static s:L.OpenFolder}"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="14"
+                                                       FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="Flat"
+                                            Command="{Binding SeparateCommand}"
+                                            IsVisible="{Binding ShowSeparate}"
+                                            Cursor="Hand"
+                                            Padding="12,0"
+                                            Height="36">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <icons:MaterialIcon Kind="AccountOff" Width="20" Height="20" />
+                                            <TextBlock Text="{x:Static s:L.SeparateNoPeople}"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="14"
+                                                       FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="Flat"
+                                            Command="{Binding StopCommand}"
+                                            IsVisible="{Binding IsActive}"
+                                            Cursor="Hand"
+                                            Padding="12,0"
+                                            Height="36">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <icons:MaterialIcon Kind="Stop" Width="20" Height="20" />
+                                            <TextBlock Text="{x:Static s:L.Stop}"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="14"
+                                                       FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="Flat"
+                                            Width="36"
+                                            Height="36"
+                                            Padding="0"
+                                            Command="{Binding RemoveCommand}"
+                                            IsVisible="{Binding IsFinished}"
+                                            Cursor="Hand"
+                                            ToolTip.Tip="{x:Static s:L.RemoveFromList}"
+                                            AutomationProperties.Name="{x:Static s:L.RemoveFromList}">
+                                        <icons:MaterialIcon Kind="Close" Width="20" Height="20" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
         </StackPanel>
 
         <TextBlock Grid.Row="3"
