@@ -389,7 +389,8 @@ public partial class MainViewModel : ObservableObject
         if (IsInTheList(url))
             return;
         var chosenProbe = probe;
-        Enqueue(url, probe.Title, "Saving…", (job, token) => SaveAsync(job, chosenProbe, token));
+        var saveFolder = SaveFolderFor(FolderPath, url, chosenProbe);
+        Enqueue(url, probe.Title, "Saving…", (job, token) => SaveAsync(job, chosenProbe, token), saveFolder);
         StartWaitingJobs();
     }
 
@@ -422,10 +423,11 @@ public partial class MainViewModel : ObservableObject
 
         HideWork();
         AppLog.Info($"queue {links.Count} links");
+        var baseFolder = FolderPath;
         foreach (var link in links)
         {
             if (!IsInTheList(link))
-                Enqueue(link, ShortLink(link), "Reading link…", ReadThenSaveAsync);
+                Enqueue(link, ShortLink(link), "Reading link…", (job, token) => ReadThenSaveAsync(job, baseFolder, token));
         }
 
         Url = "";
@@ -443,7 +445,8 @@ public partial class MainViewModel : ObservableObject
         string url,
         string title,
         string firstStatus,
-        Func<DownloadJob, CancellationToken, Task<string>> work)
+        Func<DownloadJob, CancellationToken, Task<string>> work,
+        string? folder = null)
     {
         var job = new DownloadJob(
             url,
@@ -454,7 +457,7 @@ public partial class MainViewModel : ObservableObject
             SeparateAsync,
             RemoveJob)
         {
-            Folder = SaveFolderFor(FolderPath, url)
+            Folder = folder ?? SaveFolderFor(FolderPath, url)
         };
         Downloads.Insert(0, job);
         OnPropertyChanged(nameof(HasDownloads));
@@ -502,7 +505,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task<string> ReadThenSaveAsync(DownloadJob job, CancellationToken token)
+    private async Task<string> ReadThenSaveAsync(DownloadJob job, string baseFolder, CancellationToken token)
     {
         AppLog.Info($"fetch {AppLog.SafeUrl(job.Url)}");
         MediaProbe probe;
@@ -521,6 +524,7 @@ public partial class MainViewModel : ObservableObject
 
         if (!string.IsNullOrWhiteSpace(probe.Title))
             job.Title = probe.Title;
+        job.Folder = SaveFolderFor(baseFolder, job.Url, probe);
         if (probe.Qualities.Count > 1)
             probe = OkRuService.WithSelectedQuality(probe, probe.Qualities[0].Url);
         job.Progress.Report(new FetchProgress { Status = "Saving…" });
@@ -577,6 +581,28 @@ public partial class MainViewModel : ObservableObject
         => MediaRouter.InstagramProfileName(url) is { } user
             ? Path.Combine(folder, MediaRouter.SanitizeFolderName(user))
             : folder;
+
+    /// <summary>
+    /// Any download with more than one file gets its own folder so packs never
+    /// spill loose files into the save folder. Profiles and routes that already
+    /// organize into subfolders (like Kemono) keep their own layout.
+    /// </summary>
+    internal static string SaveFolderFor(string folder, string url, MediaProbe probe)
+    {
+        var baseFolder = SaveFolderFor(folder, url);
+        if (MediaRouter.InstagramProfileName(url) is not null)
+            return baseFolder;
+        if (MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsKemono(uri))
+            return baseFolder;
+        if (probe.Items.Any(item => item.SaveName is { } name && (name.Contains('/') || name.Contains('\\'))))
+            return baseFolder;
+
+        var count = Math.Max(probe.FileCount, probe.Items.Count);
+        if (count <= 1)
+            return baseFolder;
+
+        return Path.Combine(baseFolder, MediaRouter.SanitizeFolderName(probe.Title));
+    }
 
     /// <summary>Moves the files of a finished download that show no people to their own folder.</summary>
     private async Task SeparateAsync(DownloadJob job)
