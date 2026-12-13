@@ -133,6 +133,125 @@ public class LargeProfileTests
     }
 
     [Fact]
+    public void A_multi_file_download_gets_its_own_folder()
+    {
+        var probe = new MediaProbe
+        {
+            Title = "My Pack / 2026",
+            ImageCount = 3,
+            Items =
+            [
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/1.jpg" },
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/2.jpg" },
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/3.jpg" }
+            ]
+        };
+
+        Assert.Equal(
+            @"D:\Saved\My Pack 2026",
+            MainViewModel.SaveFolderFor(@"D:\Saved", "https://bunkr.cr/a/abc", probe));
+    }
+
+    [Fact]
+    public void A_single_file_download_stays_in_the_save_folder()
+    {
+        var probe = new MediaProbe
+        {
+            Title = "One Video",
+            VideoCount = 1,
+            Items = [new MediaItem { Kind = MediaKind.Video, DownloadUrl = "https://cdn.example/1.mp4" }]
+        };
+
+        Assert.Equal(
+            @"D:\Saved",
+            MainViewModel.SaveFolderFor(@"D:\Saved", "https://x.com/user/status/1", probe));
+    }
+
+    [Fact]
+    public void Profiles_and_already_nested_routes_do_not_nest_a_second_folder()
+    {
+        var multi = new MediaProbe
+        {
+            Title = "Some Title",
+            ImageCount = 5,
+            Items = Enumerable.Range(1, 5)
+                .Select(i => new MediaItem { Kind = MediaKind.Image, SaveName = $"{i}.jpg" })
+                .ToList()
+        };
+        var kemono = new MediaProbe
+        {
+            Title = "Creator",
+            ImageCount = 2,
+            Items =
+            [
+                new MediaItem { Kind = MediaKind.Image, SaveName = @"Creator\Post [1]\01.jpg" },
+                new MediaItem { Kind = MediaKind.Image, SaveName = @"Creator\Post [1]\02.jpg" }
+            ]
+        };
+
+        Assert.Equal(
+            @"D:\Saved\someone",
+            MainViewModel.SaveFolderFor(@"D:\Saved", "https://www.instagram.com/someone/", multi));
+        Assert.Equal(
+            @"D:\Saved",
+            MainViewModel.SaveFolderFor(@"D:\Saved", "https://kemono.cr/fanbox/user/1", kemono));
+    }
+
+    [Fact]
+    public void Selecting_multiple_files_uses_a_folder_and_narrowing_to_one_stays_in_save_folder()
+    {
+        var vm = new MainViewModel { Url = "https://x.com/someone/status/1" };
+        var probe = new MediaProbe
+        {
+            Title = "Trip Photos",
+            Engine = EngineKind.GalleryDl,
+            ImageCount = 3,
+            Items =
+            [
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/1.jpg" },
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/2.jpg" },
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/3.jpg" }
+            ]
+        };
+        vm.ApplyProbe(probe);
+
+        // Two files selected -> own folder.
+        vm.PreviewCards[2].IsSelected = false;
+        Assert.Equal(
+            @"D:\Saved\Trip Photos",
+            MainViewModel.SaveFolderFor(@"D:\Saved", vm.Url, vm.SelectedProbe(probe)));
+
+        // Narrowed down to one file -> directly in the save folder.
+        vm.PreviewCards[1].IsSelected = false;
+        Assert.Equal(
+            @"D:\Saved",
+            MainViewModel.SaveFolderFor(@"D:\Saved", vm.Url, vm.SelectedProbe(probe)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("CON")]
+    [InlineData("../other")]
+    public void A_strange_multi_file_title_stays_inside_the_save_folder(string title)
+    {
+        var probe = new MediaProbe
+        {
+            Title = title,
+            ImageCount = 2,
+            Items =
+            [
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/1.jpg" },
+                new MediaItem { Kind = MediaKind.Image, DownloadUrl = "https://cdn.example/2.jpg" }
+            ]
+        };
+
+        var folder = MainViewModel.SaveFolderFor(@"D:\Saved", "https://bunkr.cr/a/abc", probe);
+
+        Assert.StartsWith(@"D:\Saved\", Path.GetFullPath(folder));
+        Assert.NotEqual(@"D:\Saved", Path.GetFullPath(folder));
+    }
+
+    [Fact]
     public void A_new_profile_folder_holds_no_files_yet()
     {
         var folder = Path.Combine(Path.GetTempPath(), "fetchit-profile-" + Guid.NewGuid().ToString("N"));

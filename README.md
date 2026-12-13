@@ -58,7 +58,7 @@ If PowerShell blocks scripts: `Set-ExecutionPolicy -Scope Process Bypass`.
 - Update icon — check GitHub Releases. On launch the app does this quietly and only prompts when a newer setup exists. **Install** downloads the setup (or the zip for a portable copy), checks it against the release `SHA256SUMS.txt`, runs it, and reopens the app.
 - Account icon — sign in to Instagram or sign out. Sign-in opens a real Chrome window with its own temporary profile, separate from your normal Chrome, which closes by itself once you are in. Without Chrome, a small built-in window is used. The session stays saved (encrypted for your Windows user) and is reused until it expires or Instagram rejects it. No password is stored. Instagram also asks you to sign in on the first link if you have not. Chrome can stay open.
 
-A post with several files is saved in the folder you picked, next to each other.
+A download with several files is saved in its own subfolder named after the title, while a single file goes directly into the folder you picked. Profiles and routes that already organize into subfolders keep their own layout.
 
 Only download media you have the right to save. Site terms still apply.
 
@@ -79,11 +79,11 @@ After this branch is on `main`:
 ```powershell
 git checkout main
 git pull
-git tag v1.3.5
-git push origin v1.3.5
+git tag v1.3.6
+git push origin v1.3.6
 ```
 
-That runs `.github/workflows/release.yml`, which tests, publishes a self-contained win-x64 build, fetches tools, and creates a GitHub Release with `fetch-it-v1.3.5-win-x64-setup.exe`, `fetch-it-v1.3.5-win-x64.zip`, and `SHA256SUMS.txt` (the in-app updater refuses a release without it).
+That runs `.github/workflows/release.yml`, which tests, publishes a self-contained win-x64 build, fetches tools, and creates a GitHub Release with `fetch-it-v1.3.6-win-x64-setup.exe`, `fetch-it-v1.3.6-win-x64.zip`, and `SHA256SUMS.txt` (the in-app updater refuses a release without it).
 
 To build the installer locally (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
 
