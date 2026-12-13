@@ -143,6 +143,12 @@ public static class MediaRouter
         return host == "gofile.io" || host.EndsWith(".gofile.io", StringComparison.Ordinal);
     }
 
+    public static bool IsGofileId(Uri uri)
+    {
+        var host = NormalizedHost(uri);
+        return host == "gofile.id" || host.EndsWith(".gofile.id", StringComparison.Ordinal);
+    }
+
     public static bool IsKemono(Uri uri)
         => KemonoService.SiteRoot(NormalizedHost(uri)) is not null;
 

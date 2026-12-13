@@ -7,6 +7,7 @@ public sealed class MediaFetcher
     private readonly YtDlpService _yt = new();
     private readonly GalleryDlService _gallery = new();
     private readonly GofileService _gofile = new();
+    private readonly GofileIdService _gofileId = new();
     private readonly OkRuService _okru = new();
     private readonly KemonoService _kemono = new();
 
@@ -51,6 +52,9 @@ public sealed class MediaFetcher
 
         if (MediaRouter.IsGofile(uri))
             return await _gofile.ProbeAsync(url, progress, cancellationToken).ConfigureAwait(false);
+
+        if (MediaRouter.IsGofileId(uri))
+            return await _gofileId.ProbeAsync(url, progress, cancellationToken).ConfigureAwait(false);
 
         if (MediaRouter.IsOkRu(uri))
             return await _okru.ProbeAsync(url, progress, cancellationToken).ConfigureAwait(false);

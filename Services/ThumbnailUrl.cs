@@ -35,6 +35,9 @@ public static class ThumbnailUrl
             || host.StartsWith("scontent", StringComparison.OrdinalIgnoreCase)
             || host.Contains("instagram", StringComparison.OrdinalIgnoreCase))
             return true;
+        if ((host == "gofile.id" || host.EndsWith(".gofile.id", StringComparison.Ordinal))
+            && uri.AbsolutePath.Equals("/thumb.php", StringComparison.OrdinalIgnoreCase))
+            return true;
         var ext = Path.GetExtension(TwitterSizeSuffix.Replace(uri.AbsolutePath, "")).Trim('.');
         return ImageExt.Contains(ext);
     }
@@ -97,6 +100,8 @@ public static class ThumbnailUrl
         if (host is "pbs.twimg.com" or "video.twimg.com" or "twimg.com"
             or "x.com" or "twitter.com" or "mobile.twitter.com" or "mobile.x.com")
             return new Uri("https://x.com/");
+        if (host == "gofile.id" || host.EndsWith(".gofile.id", StringComparison.Ordinal))
+            return new Uri("https://gofile.id/");
         if (host is "gofile.io" || host.Contains("gofile", StringComparison.OrdinalIgnoreCase))
             return new Uri("https://gofile.io/");
         if (KemonoService.SiteRoot(host) is { } kemonoRoot)
