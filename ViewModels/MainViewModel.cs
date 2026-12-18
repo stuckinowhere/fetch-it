@@ -26,6 +26,7 @@ public partial class MainViewModel : ObservableObject
     private readonly MediaFetcher _fetcher;
     private CancellationTokenSource? _probeCts;
     private int _probeVersion;
+    private string? _probingUrl;
     private int _checkingUpdates;
     private double _viewportWidth;
     private double _viewportHeight;
@@ -270,7 +271,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task FetchAsync()
     {
-        if (IsProbing)
+        // A new fetch replaces the one in flight: the version check below drops
+        // the stale result, so the latest links always win. Pressing the button
+        // with the same link still being read keeps working as Stop.
+        var requestedBox = Url.Trim();
+        if (IsProbing && string.Equals(requestedBox, _probingUrl, StringComparison.Ordinal))
         {
             _probeCts?.Cancel();
             return;
@@ -297,6 +302,7 @@ public partial class MainViewModel : ObservableObject
         previous?.Dispose();
 
         var requested = Url.Trim();
+        _probingUrl = requested;
         IsProbing = true;
         ShowWork("Reading link…", indeterminate: true);
         AppLog.Info($"fetch {AppLog.SafeUrl(Url)}");
@@ -446,7 +452,8 @@ public partial class MainViewModel : ObservableObject
         string title,
         string firstStatus,
         Func<DownloadJob, CancellationToken, Task<string>> work,
-        string? folder = null)
+        string? folder = null,
+        Func<DownloadJob, Task>? confirmSeparate = null)
     {
         var job = new DownloadJob(
             url,
@@ -455,6 +462,7 @@ public partial class MainViewModel : ObservableObject
             work,
             OpenFolder,
             SeparateAsync,
+            confirmSeparate ?? ConfirmSeparateAsync,
             RemoveJob)
         {
             Folder = folder ?? SaveFolderFor(FolderPath, url)
@@ -604,7 +612,8 @@ public partial class MainViewModel : ObservableObject
         return Path.Combine(baseFolder, MediaRouter.SanitizeFolderName(probe.Title));
     }
 
-    /// <summary>Moves the files of a finished download that show no people to their own folder.</summary>
+    /// <summary>Checks a finished download and shows its files with the ones
+    /// without people already unchecked, so the user confirms what moves.</summary>
     private async Task SeparateAsync(DownloadJob job)
     {
         // One at a time: the detector is heavy.
@@ -615,11 +624,9 @@ public partial class MainViewModel : ObservableObject
         job.Begin("Getting the people detector…");
         try
         {
-            var outcome = await PeopleSorter.SeparateAsync(job.Folder, job.SavedNames, job.Progress, job.Cancel.Token);
-            // The names are stale now: some files moved.
-            job.SavedNames = [];
-            var message = L.Format("Moved to {0}: {1}.", L.WithoutPeople, outcome.Moved);
-            job.End(JobState.Done, outcome.Unread > 0 ? $"{message} {L.Format("Could not read: {0}.", outcome.Unread)}" : message);
+            var found = await PeopleSorter.ClassifySavedAsync(job.Folder, job.SavedNames, job.Progress, job.Cancel.Token);
+            ShowReview(job, found);
+            job.End(JobState.Done, L.ReviewUnchecked);
         }
         catch (OperationCanceledException)
         {
@@ -635,6 +642,40 @@ public partial class MainViewModel : ObservableObject
             _separating = false;
             StartWaitingJobs();
         }
+    }
+
+    /// <summary>Lists the checked files with the ones without people unchecked.</summary>
+    internal static void ShowReview(DownloadJob job, IReadOnlyList<PeopleSorter.Classification> found)
+    {
+        job.Files.Clear();
+        foreach (var item in found)
+            job.Files.Add(new SavedFile(item.Name, item.Check != PeopleCheck.NoPeople));
+        job.ShowFiles = job.Files.Count > 0;
+    }
+
+    /// <summary>Moves the unchecked files of the review list to their own folder.</summary>
+    private Task ConfirmSeparateAsync(DownloadJob job)
+    {
+        if (job.State != JobState.Done || !job.ShowFiles)
+            return Task.CompletedTask;
+
+        var aside = job.Files.Where(file => !file.IsSelected).Select(file => file.Name).ToList();
+        try
+        {
+            PeopleSorter.MoveNames(job.Folder, aside);
+        }
+        catch (Exception ex)
+        {
+            job.End(JobState.Failed, L.Translate(Short(ex.Message)));
+            return Task.CompletedTask;
+        }
+
+        // The names are stale now: some files moved.
+        job.SavedNames = [];
+        job.Files.Clear();
+        job.ShowFiles = false;
+        job.End(JobState.Done, L.Format("Moved to {0}: {1}.", L.WithoutPeople, aside.Count));
+        return Task.CompletedTask;
     }
 
     public async Task PasteIfEmptyAsync()

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FetchIt.Models;
@@ -14,11 +15,26 @@ public enum JobState
     Stopped
 }
 
+/// <summary>One saved file in the review list: unchecked files are set aside on confirm.</summary>
+public sealed partial class SavedFile : ObservableObject
+{
+    public string Name { get; }
+
+    public SavedFile(string name, bool isSelected = true)
+    {
+        Name = name;
+        _isSelected = isSelected;
+    }
+
+    [ObservableProperty] private bool _isSelected = true;
+}
+
 /// <summary>One link being saved: a row in the downloads list with its own progress.</summary>
 public sealed partial class DownloadJob : ObservableObject
 {
     private readonly Action<DownloadJob> _openFolder;
     private readonly Func<DownloadJob, Task> _separate;
+    private readonly Func<DownloadJob, Task> _confirmSeparate;
     private readonly Action<DownloadJob> _remove;
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -29,6 +45,7 @@ public sealed partial class DownloadJob : ObservableObject
         Func<DownloadJob, CancellationToken, Task<string>> work,
         Action<DownloadJob> openFolder,
         Func<DownloadJob, Task> separate,
+        Func<DownloadJob, Task> confirmSeparate,
         Action<DownloadJob> remove)
     {
         Url = url;
@@ -37,6 +54,7 @@ public sealed partial class DownloadJob : ObservableObject
         Work = work;
         _openFolder = openFolder;
         _separate = separate;
+        _confirmSeparate = confirmSeparate;
         _remove = remove;
         _statusText = L.T("Waiting…");
         Progress = new Progress<FetchProgress>(Report);
@@ -61,6 +79,13 @@ public sealed partial class DownloadJob : ObservableObject
     [ObservableProperty] private double _percent;
     [ObservableProperty] private bool _isIndeterminate = true;
 
+    public ObservableCollection<SavedFile> Files { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSeparate))]
+    [NotifyPropertyChangedFor(nameof(ShowConfirm))]
+    private bool _showFiles;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsActive))]
     [NotifyPropertyChangedFor(nameof(IsFinished))]
@@ -70,6 +95,7 @@ public sealed partial class DownloadJob : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowBar))]
     [NotifyPropertyChangedFor(nameof(ShowOpenFolder))]
     [NotifyPropertyChangedFor(nameof(ShowSeparate))]
+    [NotifyPropertyChangedFor(nameof(ShowConfirm))]
     private JobState _state = JobState.Waiting;
 
     public bool IsActive => State is JobState.Waiting or JobState.Running;
@@ -79,7 +105,8 @@ public sealed partial class DownloadJob : ObservableObject
     public bool IsQuiet => State is JobState.Waiting or JobState.Running or JobState.Stopped;
     public bool ShowBar => State == JobState.Running;
     public bool ShowOpenFolder => State == JobState.Done && Folder.Length > 0;
-    public bool ShowSeparate => State == JobState.Done && SavedNames.Count > 1;
+    public bool ShowSeparate => State == JobState.Done && !ShowFiles && SavedNames.Count > 1;
+    public bool ShowConfirm => State == JobState.Done && ShowFiles;
 
     private void Report(FetchProgress update)
     {
@@ -130,6 +157,9 @@ public sealed partial class DownloadJob : ObservableObject
 
     [RelayCommand]
     private Task Separate() => _separate(this);
+
+    [RelayCommand]
+    private Task ConfirmSeparate() => _confirmSeparate(this);
 
     [RelayCommand]
     private void Remove()

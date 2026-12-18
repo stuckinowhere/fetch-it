@@ -1,3 +1,4 @@
+using FetchIt.Models;
 using FetchIt.Services;
 using FetchIt.ViewModels;
 
@@ -125,6 +126,22 @@ public sealed class DownloadListTests : IDisposable
     }
 
     [Fact]
+    public void Review_unchecks_only_files_without_people()
+    {
+        var vm = new MainViewModel();
+        var added = Add(vm, "https://x.com/a/status/1");
+
+        MainViewModel.ShowReview(added.Job, [
+            new PeopleSorter.Classification("a.jpg", PeopleCheck.HasPeople),
+            new PeopleSorter.Classification("b.jpg", PeopleCheck.NoPeople),
+            new PeopleSorter.Classification("c.jpg", PeopleCheck.Unknown)]);
+
+        Assert.True(added.Job.ShowFiles);
+        Assert.Equal(["a.jpg", "b.jpg", "c.jpg"], added.Job.Files.Select(file => file.Name));
+        Assert.Equal([true, false, true], added.Job.Files.Select(file => file.IsSelected));
+    }
+
+    [Fact]
     public void Several_links_split_at_spaces_and_line_ends_and_one_link_stays_whole()
     {
         Assert.Equal(
@@ -143,6 +160,39 @@ public sealed class DownloadListTests : IDisposable
 
         vm.Url = "https://x.com/a/status/1 https://x.com/a/status/2 https://x.com/a/status/3";
         Assert.Equal(L.Format("Download {0}", 3), vm.FetchLabel);
+    }
+
+    [Fact]
+    public async Task Confirm_moves_only_unchecked_files()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "fetchit-confirm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "keep.jpg"), "keep");
+            File.WriteAllText(Path.Combine(folder, "drop.jpg"), "drop");
+
+            var vm = new MainViewModel();
+            var added = Add(vm, "https://x.com/a/status/1");
+            added.Job.Folder = folder;
+            added.Job.SavedNames = ["keep.jpg", "drop.jpg"];
+            MainViewModel.ShowReview(added.Job, [
+                new PeopleSorter.Classification("keep.jpg", PeopleCheck.HasPeople),
+                new PeopleSorter.Classification("drop.jpg", PeopleCheck.NoPeople)]);
+            added.Job.Begin();
+            added.Job.End(JobState.Done, "ok");
+
+            await added.Job.ConfirmSeparateCommand.ExecuteAsync(null);
+
+            Assert.True(File.Exists(Path.Combine(folder, "keep.jpg")));
+            Assert.False(File.Exists(Path.Combine(folder, "drop.jpg")));
+            Assert.True(File.Exists(Path.Combine(folder, L.WithoutPeople, "drop.jpg")));
+            Assert.False(added.Job.ShowFiles);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

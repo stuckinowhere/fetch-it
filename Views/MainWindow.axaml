@@ -415,6 +415,16 @@
                                                  Value="{Binding Percent}"
                                                  Foreground="{DynamicResource InkBrush}"
                                                  IsVisible="{Binding ShowBar}" />
+                                    <ItemsControl ItemsSource="{Binding Files}"
+                                                  IsVisible="{Binding ShowFiles}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:SavedFile">
+                                                <CheckBox Content="{Binding Name}"
+                                                          IsChecked="{Binding IsSelected}"
+                                                          FontSize="13" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <Panel>
                                         <TextBlock Text="{Binding StatusText}"
                                                    FontSize="13"
@@ -451,6 +461,20 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <icons:MaterialIcon Kind="FolderOpen" Width="20" Height="20" />
                                             <TextBlock Text="{x:Static s:L.OpenFolder}"
+                                                       VerticalAlignment="Center"
+                                                       FontSize="14"
+                                                       FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="Flat"
+                                            Command="{Binding ConfirmSeparateCommand}"
+                                            IsVisible="{Binding ShowConfirm}"
+                                            Cursor="Hand"
+                                            Padding="12,0"
+                                            Height="36">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <icons:MaterialIcon Kind="AccountOff" Width="20" Height="20" />
+                                            <TextBlock Text="{x:Static s:L.SeparateUnchecked}"
                                                        VerticalAlignment="Center"
                                                        FontSize="14"
                                                        FontWeight="Bold" />

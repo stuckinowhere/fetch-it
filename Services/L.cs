@@ -62,6 +62,8 @@ public static class L
     public static string Download => T("Download");
     public static string OpenFolder => T("Open folder");
     public static string SeparateNoPeople => T("Set aside without people");
+    public static string SeparateUnchecked => T("Set aside unchecked");
+    public static string ReviewUnchecked => T("Files without people start unchecked.");
     public static string ParallelTip => T("Simultaneous downloads");
     public static string FilesAtOnce => T("Files at once");
     public static string LinksAtOnce => T("Links at once");
@@ -189,6 +191,8 @@ public static class L
         ["Instagram asked to wait until {0}. It continues by itself. {1} files · {2}"] = "Instagram pidió esperar hasta las {0}. Sigue solo. {1} archivos · {2}",
         ["Partial list"] = "Lista parcial",
         ["Set aside without people"] = "Apartar sin personas",
+        ["Set aside unchecked"] = "Apartar desmarcadas",
+        ["Files without people start unchecked."] = "Los archivos sin personas salen desmarcados.",
         ["Without people"] = "Sin personas",
         ["Getting the people detector…"] = "Preparando detector de personas…",
         ["Checking {0} of {1}…"] = "Revisando {0} de {1}…",

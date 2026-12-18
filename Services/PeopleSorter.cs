@@ -8,6 +8,8 @@ public static class PeopleSorter
 {
     public sealed record Outcome(int Moved, int Unread);
 
+    public sealed record Classification(string Name, PeopleCheck Check);
+
     private static readonly double[] FrameFractions = [0.1, 0.3, 0.5, 0.7, 0.9];
 
     /// <summary>Checks the files just downloaded. Other files in the folder are not touched.</summary>
@@ -29,6 +31,67 @@ public static class PeopleSorter
             (path, ct) => CheckAsync(detector, tools, frame, path, ct),
             progress,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks the files just downloaded and lists what each one shows, moving nothing.</summary>
+    public static async Task<IReadOnlyList<Classification>> ClassifySavedAsync(
+        string folder,
+        IReadOnlyList<string> names,
+        IProgress<FetchProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var tools = await ToolBootstrapper.EnsureAsync(null, cancellationToken).ConfigureAwait(false);
+        using var detector = await PersonDetector.LoadAsync(cancellationToken).ConfigureAwait(false);
+        // Controlled Folder Access can block ffmpeg in the save folder, so video frames go here.
+        using var staging = ToolStaging.Create();
+        var frame = Path.Combine(staging.Folder, "frame.jpg");
+
+        return await ClassifyAsync(
+            folder,
+            names,
+            (path, ct) => CheckAsync(detector, tools, frame, path, ct),
+            progress,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Moves only the given names into the review folder. Missing files are skipped.</summary>
+    internal static void MoveNames(string folder, IReadOnlyList<string> names)
+    {
+        var target = Path.Combine(folder, L.WithoutPeople);
+        foreach (var name in names)
+        {
+            var path = Path.Combine(folder, name);
+            if (File.Exists(path))
+                MoveInto(target, path);
+        }
+    }
+
+    internal static async Task<IReadOnlyList<Classification>> ClassifyAsync(
+        string folder,
+        IReadOnlyList<string> names,
+        Func<string, CancellationToken, Task<PeopleCheck>> check,
+        IProgress<FetchProgress> progress,
+        CancellationToken cancellationToken)
+    {
+        var found = new List<Classification>();
+        for (var i = 0; i < names.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress.Report(new FetchProgress
+            {
+                HasPercent = true,
+                Percent = 100.0 * i / names.Count,
+                Status = L.Format("Checking {0} of {1}…", i + 1, names.Count)
+            });
+
+            var path = Path.Combine(folder, names[i]);
+            if (!File.Exists(path))
+                continue;
+
+            found.Add(new Classification(names[i], await check(path, cancellationToken).ConfigureAwait(false)));
+        }
+
+        return found;
     }
 
     internal static async Task<Outcome> MoveAsync(

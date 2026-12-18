@@ -92,6 +92,41 @@ public sealed class PeopleSorterTests : IDisposable
     }
 
     [Fact]
+    public async Task Classify_lists_each_file_without_moving_anything()
+    {
+        Save("person.jpg", "scenery.jpg");
+
+        var found = await PeopleSorter.ClassifyAsync(
+            _folder,
+            ["person.jpg", "scenery.jpg", "gone.jpg"],
+            Answers(new()
+            {
+                ["person.jpg"] = PeopleCheck.HasPeople,
+                ["scenery.jpg"] = PeopleCheck.NoPeople
+            }),
+            Quiet,
+            CancellationToken.None);
+
+        Assert.Equal(
+            [new PeopleSorter.Classification("person.jpg", PeopleCheck.HasPeople),
+             new PeopleSorter.Classification("scenery.jpg", PeopleCheck.NoPeople)],
+            found);
+        Assert.True(File.Exists(Path.Combine(_folder, "scenery.jpg")));
+    }
+
+    [Fact]
+    public void Only_the_given_names_move()
+    {
+        Save("keep.jpg", "drop.jpg");
+
+        PeopleSorter.MoveNames(_folder, ["drop.jpg", "missing.jpg"]);
+
+        Assert.True(File.Exists(Path.Combine(_folder, "keep.jpg")));
+        Assert.False(File.Exists(Path.Combine(_folder, "drop.jpg")));
+        Assert.True(File.Exists(Path.Combine(_folder, L.WithoutPeople, "drop.jpg")));
+    }
+
+    [Fact]
     public void Video_frames_spread_across_the_clip()
     {
         Assert.Equal([1.0, 3.0, 5.0, 7.0, 9.0], PeopleSorter.FrameTimes(10).Select(t => Math.Round(t, 3)));
