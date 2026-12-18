@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FetchIt.Models;
@@ -27,6 +28,7 @@ public partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _probeCts;
     private int _probeVersion;
     private string? _probingUrl;
+    private CancellationTokenSource? _peopleCts;
     private int _checkingUpdates;
     private double _viewportWidth;
     private double _viewportHeight;
@@ -102,7 +104,7 @@ public partial class MainViewModel : ObservableObject
     public bool IsSinglePreview => HasPreview && PreviewCards.Count == 1;
     public bool HasManyPreviews => PreviewCards.Count > 1;
     public PreviewCard? Hero => PreviewCards.Count == 1 ? PreviewCards[0] : null;
-    public string FetchLabel => IsProbing
+    public string FetchLabel => IsProbing && string.Equals(Url.Trim(), _probingUrl, StringComparison.Ordinal)
         ? L.Stop
         : SplitLinks(Url).Count is > 1 and var many ? L.Format("Download {0}", many) : L.Fetch;
     public string DownloadLabel => L.Download;
@@ -804,11 +806,127 @@ public partial class MainViewModel : ObservableObject
         ReplaceCards(probe.Items, probe.Items.Count > 1 && MediaFetcher.DownloadFollowsList(probe, Url));
         HasPreview = PreviewCards.Count > 0;
         NotifyPreviewLayout();
+        _ = CheckPreviewPeopleAsync(probe);
+    }
+
+    /// <summary>After a selectable preview loads, unchecks the photos without people.</summary>
+    private async Task CheckPreviewPeopleAsync(MediaProbe probe)
+    {
+        if (!CanSelect)
+            return;
+        _peopleCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _peopleCts = cts;
+        var token = cts.Token;
+        try
+        {
+            var cards = PreviewCards
+                .Where(card => card.Item.Kind == MediaKind.Image)
+                .ToList();
+            if (cards.Count == 0)
+                return;
+
+            foreach (var card in cards)
+                card.Show();
+
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            while (cards.Any(card => card.IsLoading) && DateTime.UtcNow < deadline)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(Probe, probe))
+                    return;
+                await Task.Delay(100, token).ConfigureAwait(false);
+            }
+
+            var tools = await ToolBootstrapper.EnsureAsync(null, token).ConfigureAwait(false);
+            using var detector = await PersonDetector.LoadAsync(token).ConfigureAwait(false);
+            using var staging = ToolStaging.Create();
+
+            var staged = await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var list = new List<(PreviewCard Card, string Name)>();
+                var index = 0;
+                foreach (var card in cards)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (card.Image is null)
+                        continue;
+                    var name = $"thumb-{index++}.png";
+                    using var file = File.OpenWrite(Path.Combine(staging.Folder, name));
+                    card.Image.Save(file);
+                    list.Add((card, name));
+                }
+                return list;
+            });
+
+            if (!ReferenceEquals(Probe, probe))
+                return;
+
+            ShowWork(L.T("Checking people…"), indeterminate: false);
+            try
+            {
+                var progress = new Progress<FetchProgress>(update =>
+                {
+                    ProgressText = update.Status;
+                    if (update.HasPercent)
+                        Progress = update.Percent;
+                });
+                var found = await PeopleSorter.ClassifyAsync(
+                    staging.Folder,
+                    staged.Select(pair => pair.Name).ToList(),
+                    (path, ct) => Task.Run(() => detector.CheckImage(path), ct),
+                    progress,
+                    token).ConfigureAwait(false);
+                var uncheckedCount = ApplyPreviewCheck(
+                    staged.ToDictionary(pair => pair.Name, pair => pair.Card),
+                    found);
+                AppLog.Info($"preview check: {staged.Count} photos, {uncheckedCount} without people unchecked");
+            }
+            finally
+            {
+                if (ReferenceEquals(Probe, probe))
+                    HideWork();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // A new link replaces this preview.
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Could not check the preview for people: {ex.Message}");
+        }
+        finally
+        {
+            if (_peopleCts == cts)
+                _peopleCts = null;
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>Unchecks the reviewed photos without people. Returns how many changed.</summary>
+    internal static int ApplyPreviewCheck(
+        IReadOnlyDictionary<string, PreviewCard> byName,
+        IReadOnlyList<PeopleSorter.Classification> found)
+    {
+        var uncheckedCount = 0;
+        foreach (var item in found)
+        {
+            if (item.Check == PeopleCheck.NoPeople
+                && byName.TryGetValue(item.Name, out var card)
+                && card.IsSelected)
+            {
+                card.IsSelected = false;
+                uncheckedCount++;
+            }
+        }
+        return uncheckedCount;
     }
 
     private void ClearResult()
     {
         // Every key typed in the link box lands here, mostly with nothing to clear.
+        _peopleCts?.Cancel();
         if (Probe is null && !HasPreview && PreviewCards.Count == 0)
             return;
         Probe = null;

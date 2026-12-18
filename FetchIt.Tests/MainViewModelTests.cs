@@ -466,4 +466,25 @@ one", photos, DuplicateChoice.Overwrite));
         Assert.True(shortLink.Length <= 72);
         Assert.EndsWith("…", shortLink);
     }
+
+    [Fact]
+    public void Preview_check_unchecks_only_photos_without_people()
+    {
+        var withPeople = new PreviewCard(new MediaItem { Kind = MediaKind.Image }, tile: true);
+        var withoutPeople = new PreviewCard(new MediaItem { Kind = MediaKind.Image }, tile: true);
+        var byName = new Dictionary<string, PreviewCard>
+        {
+            ["a.png"] = withPeople,
+            ["b.png"] = withoutPeople
+        };
+
+        var changed = MainViewModel.ApplyPreviewCheck(byName, [
+            new PeopleSorter.Classification("a.png", PeopleCheck.HasPeople),
+            new PeopleSorter.Classification("b.png", PeopleCheck.NoPeople),
+            new PeopleSorter.Classification("missing.png", PeopleCheck.NoPeople)]);
+
+        Assert.Equal(1, changed);
+        Assert.True(withPeople.IsSelected);
+        Assert.False(withoutPeople.IsSelected);
+    }
 }

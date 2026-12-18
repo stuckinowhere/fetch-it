@@ -196,6 +196,7 @@ public static class L
         ["Without people"] = "Sin personas",
         ["Getting the people detector…"] = "Preparando detector de personas…",
         ["Checking {0} of {1}…"] = "Revisando {0} de {1}…",
+        ["Checking people…"] = "Buscando personas…",
         ["Moved to {0}: {1}."] = "Movidos a {0}: {1}.",
         ["Could not read: {0}."] = "No se pudieron leer: {0}.",
 

@@ -159,7 +159,7 @@
                              Background="Transparent"
                              PlaceholderText="https://"
                              AutomationProperties.Name="{x:Static s:L.LinkLabel}"
-                             Text="{Binding Url}"
+                             Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}"
                              PastingFromClipboard="OnLinkPasting"
                              VerticalAlignment="Center"
                              VerticalContentAlignment="Center">
