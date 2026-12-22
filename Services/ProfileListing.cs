@@ -14,14 +14,16 @@ internal sealed partial class ProfileListing
     private readonly object _gate = new();
     private readonly List<string> _problems = [];
     private readonly Func<DateTime> _now;
+    private readonly string _site;
     private int _files;
     private int _logged;
     private string? _waitingUntil;
     private DateTime _lastLine;
 
-    public ProfileListing(Func<DateTime>? now = null)
+    public ProfileListing(Func<DateTime>? now = null, string site = "Instagram")
     {
         _now = now ?? (() => DateTime.UtcNow);
+        _site = site;
         _lastLine = _now();
     }
 
@@ -90,6 +92,13 @@ internal sealed partial class ProfileListing
         lock (_gate)
         {
             var files = _files.ToString("N0", CultureInfo.CurrentCulture);
+            if (_site == "X")
+            {
+                return _waitingUntil is { } xUntil
+                    ? L.Format("X asked to wait until {0}. It continues by itself. {1} files · {2}", xUntil, files, clock)
+                    : L.Format("Reading posts… {0} files · {1}", files, clock);
+            }
+
             return _waitingUntil is { } until
                 ? L.Format("Instagram asked to wait until {0}. It continues by itself. {1} files · {2}", until, files, clock)
                 : L.Format("Reading the whole profile… {0} files · {1}", files, clock);

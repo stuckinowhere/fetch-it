@@ -10,12 +10,56 @@ public sealed class MediaFetcher
     private readonly GofileIdService _gofileId = new();
     private readonly OkRuService _okru = new();
     private readonly KemonoService _kemono = new();
+    private readonly XBrowserService _xBrowser = new();
 
     public async Task<MediaProbe> ProbeAsync(
         string url,
         IProgress<FetchProgress>? progress,
         CancellationToken cancellationToken)
-        => InstagramPhotos(await ReadLinkAsync(url, progress, cancellationToken).ConfigureAwait(false), url);
+        => XHashtagPhotos(
+            InstagramPhotos(await ReadLinkAsync(url, progress, cancellationToken).ConfigureAwait(false), url),
+            url);
+
+    /// <summary>
+    /// X hashtag links save photos from every matching post and use the hashtag
+    /// as the collection title instead of the first post's caption.
+    /// </summary>
+    internal static MediaProbe XHashtagPhotos(MediaProbe probe, string url)
+    {
+        if (MediaRouter.XHashtagName(url) is { } tag)
+        {
+            var photos = probe.PhotosOnly();
+            if (photos.Items.Count == 0)
+                throw new InvalidOperationException(MediaRouter.XNoImagesMessage);
+            return new MediaProbe
+            {
+                Title = $"#{tag}",
+                Site = string.IsNullOrWhiteSpace(photos.Site) ? "X" : photos.Site,
+                ImageCount = photos.ImageCount,
+                Engine = photos.Engine,
+                Items = photos.Items,
+                IsPartial = photos.IsPartial
+            };
+        }
+
+        if (MediaRouter.XCollectionName(url) is { } query)
+        {
+            return new MediaProbe
+            {
+                Title = query,
+                Site = string.IsNullOrWhiteSpace(probe.Site) ? "X" : probe.Site,
+                Duration = probe.Duration,
+                VideoCount = probe.VideoCount,
+                ImageCount = probe.ImageCount,
+                Engine = probe.Engine,
+                Items = probe.Items,
+                Qualities = probe.Qualities,
+                IsPartial = probe.IsPartial
+            };
+        }
+
+        return probe;
+    }
 
     /// <summary>
     /// Instagram saves photos only. The list is cut here so the preview, the
@@ -67,6 +111,8 @@ public sealed class MediaFetcher
         {
             if (MediaRouter.InstagramProfileUrl(url) is { } profile)
                 return await _gallery.ProbeAsync(profile, progress, cancellationToken, wholeProfile: true).ConfigureAwait(false);
+            if (MediaRouter.IsXTimeline(url))
+                return await _xBrowser.ProbeAsync(url.Trim(), progress, cancellationToken).ConfigureAwait(false);
             return await RunProbe(first, publicUrl, progress, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -76,6 +122,9 @@ public sealed class MediaFetcher
         catch (InvalidOperationException ex) when (
             ex.Message == MediaRouter.PublicOnlyMessage
             || ex.Message == MediaRouter.InstagramSessionMessage
+            || ex.Message == MediaRouter.XSessionMessage
+            || ex.Message == MediaRouter.XAccountRestrictedMessage
+            || ex.Message == MediaRouter.XNoImagesMessage
             || ex.Message.Contains("took too long", StringComparison.OrdinalIgnoreCase))
         {
             throw;

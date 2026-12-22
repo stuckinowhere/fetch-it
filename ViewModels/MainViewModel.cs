@@ -14,6 +14,7 @@ public interface IUiHost
     Task<string?> PickFolderAsync();
     Task<string?> ReadClipboardAsync();
     Task<bool> SignInInstagramAsync(CancellationToken cancellationToken);
+    Task<bool> SignInXAsync(CancellationToken cancellationToken);
     Task ShowUpdateAsync(UpdateCheckResult result);
     Task ShowAlertAsync(string heading, string message, bool isError);
     Task<string?> AskQualityAsync(string title, IReadOnlyList<MediaQuality> qualities);
@@ -208,7 +209,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     private void RefreshAccount()
-        => IsSignedIn = SessionCookies.GetStatus().State == SessionState.Active;
+        => IsSignedIn = SessionCookies.GetStatus().State == SessionState.Active
+                        || XSessionCookies.GetStatus().State == SessionState.Active;
 
     public Task CheckUpdatesOnLaunchAsync() => CheckForUpdatesCoreAsync(notifyWhenCurrent: false);
 
@@ -420,7 +422,10 @@ public partial class MainViewModel : ObservableObject
         {
             // One sign-in for all of them, before any starts.
             foreach (var link in links)
+            {
                 await EnsureInstagramSessionAsync(link, CancellationToken.None);
+                await EnsureXSessionAsync(link, CancellationToken.None);
+            }
         }
         catch (Exception ex)
         {
@@ -586,11 +591,15 @@ public partial class MainViewModel : ObservableObject
         };
     }
 
-    /// <summary>A whole profile gets its own folder, so it never mixes with other downloads.</summary>
+    /// <summary>A whole profile or X hashtag/search gets its own folder, so it never mixes with other downloads.</summary>
     internal static string SaveFolderFor(string folder, string url)
-        => MediaRouter.InstagramProfileName(url) is { } user
-            ? Path.Combine(folder, MediaRouter.SanitizeFolderName(user))
-            : folder;
+    {
+        if (MediaRouter.InstagramProfileName(url) is { } user)
+            return Path.Combine(folder, MediaRouter.SanitizeFolderName(user));
+        if (MediaRouter.XCollectionName(url) is { } collection)
+            return Path.Combine(folder, MediaRouter.SanitizeFolderName(collection));
+        return folder;
+    }
 
     /// <summary>
     /// Any download with more than one file gets its own folder so packs never
@@ -600,7 +609,8 @@ public partial class MainViewModel : ObservableObject
     internal static string SaveFolderFor(string folder, string url, MediaProbe probe)
     {
         var baseFolder = SaveFolderFor(folder, url);
-        if (MediaRouter.InstagramProfileName(url) is not null)
+        if (MediaRouter.InstagramProfileName(url) is not null
+            || MediaRouter.XCollectionName(url) is not null)
             return baseFolder;
         if (MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsKemono(uri))
             return baseFolder;
@@ -728,6 +738,7 @@ public partial class MainViewModel : ObservableObject
         // The time limit covers reading the link only: signing in (with a 2FA
         // code, say) can take as long as the user needs.
         await EnsureInstagramSessionAsync(url, token);
+        await EnsureXSessionAsync(url, token);
         try
         {
             return await ProbeTimedAsync(url, token);
@@ -740,6 +751,16 @@ public partial class MainViewModel : ObservableObject
             SessionCookies.SignOut();
             RefreshAccount();
             await EnsureInstagramSessionAsync(url, token, forceSignIn: true);
+            return await ProbeTimedAsync(url, token);
+        }
+        catch (InvalidOperationException ex) when (
+            ex.Message == MediaRouter.XSessionMessage
+            && MediaRouter.TryParseHttpUrl(url, out var uri)
+            && MediaRouter.IsX(uri))
+        {
+            XSessionCookies.SignOut();
+            RefreshAccount();
+            await EnsureXSessionAsync(url, token, forceSignIn: true);
             return await ProbeTimedAsync(url, token);
         }
     }
@@ -768,6 +789,25 @@ public partial class MainViewModel : ObservableObject
         RefreshAccount();
         if (!signedIn)
             throw new InvalidOperationException(MediaRouter.InstagramSessionMessage);
+    }
+
+    private async Task EnsureXSessionAsync(
+        string url,
+        CancellationToken token,
+        bool forceSignIn = false)
+    {
+        if (!forceSignIn)
+            return;
+        if (!MediaRouter.TryParseHttpUrl(url, out var uri) || !MediaRouter.IsX(uri))
+            return;
+        if (Ui is null)
+            return;
+
+        ShowWork("Sign in to X…", indeterminate: true);
+        var signedIn = await Ui.SignInXAsync(token);
+        RefreshAccount();
+        if (!signedIn)
+            throw new InvalidOperationException(MediaRouter.XSessionMessage);
     }
 
     private IProgress<FetchProgress> UiProgress() => new Progress<FetchProgress>(update =>
@@ -1021,7 +1061,8 @@ public partial class MainViewModel : ObservableObject
             return 8;
         if (MediaRouter.IsKemono(uri))
             return 60;
-        if (MediaRouter.InstagramProfileUrl(url) is not null)
+        if (MediaRouter.InstagramProfileUrl(url) is not null
+            || MediaRouter.IsXTimeline(url))
             return WholeProfileSeconds;
         if (MediaRouter.IsGalleryHost(uri))
             return (int)GalleryDlService.ReadLimit.TotalSeconds; // Every file is listed.

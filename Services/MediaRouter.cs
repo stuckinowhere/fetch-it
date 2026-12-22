@@ -38,6 +38,12 @@ public static class MediaRouter
         "Instagram hid the posts. Sign in when asked. Chrome can stay open.";
     public static string InstagramVideosMessage =>
         "This Instagram link has only videos. Instagram saves photos only.";
+    public static string XSessionMessage =>
+        "X requires a signed-in session for hashtags and search. Sign in when asked. Chrome can stay open.";
+    public static string XAccountRestrictedMessage =>
+        "X restricted search for this account. Check your X account or sign in again.";
+    public static string XNoImagesMessage =>
+        "No images were found in those X posts.";
     public static string BunkrHomeMessage =>
         "Paste a Bunkr file or album link, not the homepage.";
 
@@ -56,6 +62,8 @@ public static class MediaRouter
         {
             if (IsOkRu(uri))
                 return CanonicalOkRu(uri);
+            if (XTimelineUrl(url) is { } xTimeline)
+                return xTimeline;
             return uri.ToString();
         }
 
@@ -112,13 +120,91 @@ public static class MediaRouter
             or "threads.net" or "threads.com";
     }
 
-    public static bool IsGalleryHost(Uri uri)
+    public static bool IsX(Uri uri)
     {
         var host = NormalizedHost(uri);
+        return host is "x.com" or "twitter.com"
+            or "mobile.twitter.com" or "mobile.x.com";
+    }
+
+    /// <summary>Decoded hashtag name from an X/Twitter hashtag URL, without a leading #.</summary>
+    public static string? XHashtagName(string url)
+    {
+        if (!TryParseHttpUrl(url, out var uri) || !IsX(uri))
+            return null;
+
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !parts[0].Equals("hashtag", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var tag = Uri.UnescapeDataString(parts[1]).Trim().TrimStart('#').Trim();
+        return tag.Length > 0 ? tag : null;
+    }
+
+    /// <summary>Decoded search query from an X/Twitter /search?q=... URL, else null.</summary>
+    public static string? XSearchQuery(string url)
+    {
+        if (!TryParseHttpUrl(url, out var uri) || !IsX(uri))
+            return null;
+
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 1 || !parts[0].Equals("search", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var query = uri.Query.TrimStart('?');
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            if (kv.Length == 2
+                && Uri.UnescapeDataString(kv[0]).Equals("q", StringComparison.OrdinalIgnoreCase)
+                && kv[1].Length > 0)
+            {
+                var decoded = Uri.UnescapeDataString(kv[1].Replace('+', ' ')).Trim();
+                return decoded.Length > 0 ? decoded : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Canonical X search timeline URL for hashtag or search links, else null.
+    /// Avoids filter:images because X's search index drops many image posts with it;
+    /// gallery-dl skips text-only tweets and videos directly.
+    /// </summary>
+    public static string? XTimelineUrl(string url)
+    {
+        if (XHashtagName(url) is { } tag)
+            return $"https://x.com/search?q={Uri.EscapeDataString($"#{tag}")}";
+
+        if (XSearchQuery(url) is { } query)
+            return $"https://x.com/search?q={Uri.EscapeDataString(query)}";
+
+        return null;
+    }
+
+    public static bool IsXTimeline(string url) => XTimelineUrl(url) is not null;
+
+    /// <summary>Folder/display name for an X hashtag or search link, else null.</summary>
+    public static string? XCollectionName(string url)
+    {
+        if (XHashtagName(url) is { } tag)
+            return tag;
+
+        if (XSearchQuery(url) is { } query)
+        {
+            var cleaned = Regex.Replace(query, @"\bfilter:\S+", "", RegexOptions.IgnoreCase).Trim().TrimStart('#').Trim();
+            return cleaned.Length > 0 ? cleaned : query;
+        }
+
+        return null;
+    }
+
+    public static bool IsGalleryHost(Uri uri)
+    {
         return IsSocialPostHost(uri)
             || IsBunkr(uri)
-            || host is "x.com" or "twitter.com"
-            or "mobile.twitter.com" or "mobile.x.com";
+            || IsX(uri);
     }
 
     public static bool IsBunkr(Uri uri)

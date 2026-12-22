@@ -74,6 +74,9 @@ public partial class MainWindow : Window, IUiHost
     public Task<bool> SignInInstagramAsync(CancellationToken cancellationToken)
         => InstagramSignInFlow.RunAsync(this, cancellationToken);
 
+    public Task<bool> SignInXAsync(CancellationToken cancellationToken)
+        => InstagramSignInFlow.RunXAsync(this, cancellationToken);
+
     public Task ShowAccountAsync() => new AccountWindow().ShowDialog(this);
 
     public async Task ShowUpdateAsync(UpdateCheckResult result)

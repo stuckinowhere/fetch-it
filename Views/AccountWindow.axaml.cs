@@ -22,6 +22,10 @@ public partial class AccountWindow : Window
         var status = SessionCookies.GetStatus();
         Status.Text = Describe(status);
         PrimaryLabel.Text = status.State == SessionState.Active ? L.SignOut : L.SignIn;
+
+        var xStatus = XSessionCookies.GetStatus();
+        XStatus.Text = Describe(xStatus);
+        XPrimaryLabel.Text = xStatus.State == SessionState.Active ? L.SignOut : L.SignIn;
     }
 
     internal static string Describe(SessionStatus status) => status.State switch
@@ -35,7 +39,7 @@ public partial class AccountWindow : Window
 
     private async void OnPrimaryClick(object? sender, RoutedEventArgs e)
     {
-        Primary.IsEnabled = false;
+        SetButtonsEnabled(false);
         try
         {
             if (SessionCookies.GetStatus().State == SessionState.Active)
@@ -57,10 +61,46 @@ public partial class AccountWindow : Window
         {
             if (!_closing.IsCancellationRequested)
             {
-                Primary.IsEnabled = true;
+                SetButtonsEnabled(true);
                 Refresh();
             }
         }
+    }
+
+    private async void OnXPrimaryClick(object? sender, RoutedEventArgs e)
+    {
+        SetButtonsEnabled(false);
+        try
+        {
+            if (XSessionCookies.GetStatus().State == SessionState.Active)
+            {
+                XSessionCookies.SignOut();
+            }
+            else
+            {
+                XSessionCookies.Clear();
+                XStatus.Text = L.T("Finish signing in in the window that opened.");
+                await InstagramSignInFlow.RunXAsync(this, _closing.Token);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("X account action failed", ex);
+        }
+        finally
+        {
+            if (!_closing.IsCancellationRequested)
+            {
+                SetButtonsEnabled(true);
+                Refresh();
+            }
+        }
+    }
+
+    private void SetButtonsEnabled(bool enabled)
+    {
+        Primary.IsEnabled = enabled;
+        XPrimary.IsEnabled = enabled;
     }
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();

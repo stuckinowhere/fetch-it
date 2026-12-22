@@ -259,6 +259,144 @@ public static class SessionCookies
     }
 }
 
+public static class XSessionCookies
+{
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("WasdFetchIt/x-cookies/v1");
+
+    public static string FilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "WasdFetchIt",
+        "x.cookies.bin");
+
+    public static string ChromeProfile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "WasdFetchIt",
+        "x-chrome-profile");
+
+    public static string WebViewUserData => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "WasdFetchIt",
+        "x-webview");
+
+    public static bool HasUsableFile()
+    {
+        try
+        {
+            return Evaluate(ReadPlaintext(), DateTimeOffset.UtcNow).State == SessionState.Active;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static SessionStatus GetStatus()
+    {
+        try
+        {
+            var status = Evaluate(ReadPlaintext(), DateTimeOffset.UtcNow);
+            if (status.State == SessionState.Active)
+                return status;
+            if (XBrowserService.HasSavedProfile())
+                return new SessionStatus(SessionState.Active, null);
+            return status;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"could not read the saved X session: {ex.GetType().Name}");
+            return new SessionStatus(SessionState.None, null);
+        }
+    }
+
+    internal static SessionStatus Evaluate(string? text, DateTimeOffset now)
+    {
+        if (text is null || !LooksLikeSession(text))
+            return new SessionStatus(SessionState.None, null);
+
+        foreach (var line in text.Split('\n'))
+        {
+            var fields = line.TrimEnd('\r').Split('\t');
+            if (fields.Length != 7
+                || !fields[5].Equals("auth_token", StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(fields[6])
+                || !long.TryParse(fields[4], out var unix))
+                continue;
+            if (unix <= 0)
+                return new SessionStatus(SessionState.Active, null);
+            var expires = DateTimeOffset.FromUnixTimeSeconds(unix);
+            return new SessionStatus(expires > now ? SessionState.Active : SessionState.Expired, expires);
+        }
+
+        return new SessionStatus(SessionState.None, null);
+    }
+
+    internal static bool LooksLikeSession(string text)
+        => text.Contains("auth_token", StringComparison.Ordinal)
+           && (text.Contains("x.com", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("twitter.com", StringComparison.OrdinalIgnoreCase));
+
+    public static void Save(IEnumerable<CookieRow> cookies)
+    {
+        var dir = Path.GetDirectoryName(FilePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var plain = Encoding.UTF8.GetBytes(NetscapeCookies.ToText(cookies));
+        var protectedBytes = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
+        File.WriteAllBytes(FilePath, protectedBytes);
+    }
+
+    public static void Clear()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                File.Delete(FilePath);
+        }
+        catch
+        {
+        }
+    }
+
+    public static void SignOut()
+    {
+        Clear();
+        SessionCookies.ClearWebProfile(WebViewUserData);
+        SessionCookies.ClearWebProfile(ChromeProfile);
+        SessionCookies.ClearWebProfile(XBrowserService.ProfileDir);
+    }
+
+    public static ToolCookieSession BindForTool(bool xHost)
+    {
+        if (!xHost)
+            return new ToolCookieSession([]);
+
+        if (HasUsableFile())
+        {
+            var text = ReadPlaintext();
+            if (text is not null)
+            {
+                var temp = Path.Combine(
+                    Path.GetTempPath(),
+                    "fetchit-x-" + Guid.NewGuid().ToString("N") + ".txt");
+                File.WriteAllText(temp, text);
+                return new ToolCookieSession(["--cookies", temp], temp);
+            }
+        }
+
+        return new ToolCookieSession([]);
+    }
+
+    private static string? ReadPlaintext()
+    {
+        if (!File.Exists(FilePath))
+            return null;
+        var protectedBytes = File.ReadAllBytes(FilePath);
+        var plain = ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.CurrentUser);
+        return Encoding.UTF8.GetString(plain);
+    }
+}
+
 public static class ChromeCookieDb
 {
     public static string Path => System.IO.Path.Combine(

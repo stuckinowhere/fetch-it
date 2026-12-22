@@ -182,6 +182,7 @@ public class MainViewModelTests
         public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
         public Task<string?> ReadClipboardAsync() => Task.FromResult(Clipboard);
         public Task<bool> SignInInstagramAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> SignInXAsync(CancellationToken cancellationToken) => Task.FromResult(false);
         public Task ShowUpdateAsync(UpdateCheckResult result) => Task.CompletedTask;
         public int AccountOpens { get; private set; }
         public Task ShowAccountAsync() { AccountOpens++; return Task.CompletedTask; }

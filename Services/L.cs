@@ -92,12 +92,13 @@ public static class L
     public static string Skip => T("Skip");
     public static string Quality => T("QUALITY");
     public static string InstagramSignIn => T("Sign in to Instagram. Chrome can stay open.");
+    public static string XSignIn => T("Sign in to X. Chrome can stay open.");
     public static string AccountTip => T("Account");
     public static string Accounts => T("ACCOUNTS");
     public static string SignIn => T("Sign in");
     public static string SignOut => T("Sign out");
     public static string Close => T("Close");
-    public static string AccountNote => T("Instagram only shows posts after you sign in. You stay signed in here. Your password is not saved.");
+    public static string AccountNote => T("Instagram and X only show some posts after you sign in. You stay signed in here. Your password is not saved.");
     public static string Later => T("Later");
     public static string Install => T("Install");
     public static string Open => T("Open");
@@ -130,6 +131,7 @@ public static class L
         ["QUALITY"] = "CALIDAD",
         ["Pick a quality for “{0}”."] = "Elige la calidad para “{0}”.",
         ["Sign in to Instagram. Chrome can stay open."] = "Inicia sesión en Instagram. Chrome puede seguir abierto.",
+        ["Sign in to X. Chrome can stay open."] = "Inicia sesión en X. Chrome puede seguir abierto.",
         ["Account"] = "Cuenta",
         ["ACCOUNTS"] = "CUENTAS",
         ["Sign in"] = "Iniciar sesión",
@@ -140,8 +142,8 @@ public static class L
         ["Signed in until {0}"] = "Sesión iniciada hasta el {0}",
         ["Not signed in"] = "Sin sesión",
         ["Session expired. Sign in again."] = "La sesión caducó. Inicia sesión otra vez.",
-        ["Instagram only shows posts after you sign in. You stay signed in here. Your password is not saved."] =
-            "Instagram solo muestra publicaciones con la sesión iniciada. Aquí se queda iniciada. Tu contraseña no se guarda.",
+        ["Instagram and X only show some posts after you sign in. You stay signed in here. Your password is not saved."] =
+            "Instagram y X solo muestran algunas publicaciones con la sesión iniciada. Aquí se queda iniciada. Tu contraseña no se guarda.",
         ["Later"] = "Más tarde",
         ["Install"] = "Instalar",
         ["Open"] = "Abrir",
@@ -164,12 +166,15 @@ public static class L
         ["Reading link…"] = "Leyendo enlace…",
         ["Reading public profile…"] = "Leyendo perfil público…",
         ["Reading the whole profile…"] = "Leyendo todo el perfil…",
+        ["Reading posts…"] = "Leyendo publicaciones…",
         ["about {0} s left"] = "quedan unos {0} s",
         ["about {0} min left"] = "quedan unos {0} min",
         ["Saving…"] = "Guardando…",
         ["Getting tools…"] = "Preparando herramientas…",
         ["tools"] = "herramientas",
         ["Sign in to Instagram…"] = "Inicia sesión en Instagram…",
+        ["Sign in to X…"] = "Inicia sesión en X…",
+        ["Opening X in Chrome…"] = "Abriendo X en Chrome…",
         ["Trying another reader…"] = "Probando otro lector…",
         ["Merging…"] = "Uniendo…",
         ["Finishing…"] = "Terminando…",
@@ -189,6 +194,8 @@ public static class L
         ["Link"] = "Enlace",
         ["Reading the whole profile… {0} files · {1}"] = "Leyendo perfil completo… {0} archivos · {1}",
         ["Instagram asked to wait until {0}. It continues by itself. {1} files · {2}"] = "Instagram pidió esperar hasta las {0}. Sigue solo. {1} archivos · {2}",
+        ["Reading posts… {0} files · {1}"] = "Leyendo publicaciones… {0} archivos · {1}",
+        ["X asked to wait until {0}. It continues by itself. {1} files · {2}"] = "X pidió esperar hasta las {0}. Sigue solo. {1} archivos · {2}",
         ["Partial list"] = "Lista parcial",
         ["Set aside without people"] = "Apartar sin personas",
         ["Set aside unchecked"] = "Apartar desmarcadas",
@@ -219,6 +226,14 @@ public static class L
             "Este enlace de Instagram solo tiene vídeos. Instagram guarda solo fotos.",
         ["Instagram hid the posts. Sign in when asked. Chrome can stay open."] =
             "Instagram ocultó las publicaciones. Inicia sesión cuando se pida. Chrome puede seguir abierto.",
+        ["X requires a signed-in session for hashtags and search. Sign in when asked. Chrome can stay open."] =
+            "X pide iniciar sesión para hashtags y búsquedas. Inicia sesión cuando se pida. Chrome puede seguir abierto.",
+        ["X restricted search for this account. Check your X account or sign in again."] =
+            "X restringió las búsquedas en esta cuenta. Revisa tu cuenta de X o inicia sesión con otra.",
+        ["No images were found in those X posts."] =
+            "No se encontraron imágenes en esas publicaciones de X.",
+        ["Google Chrome is required to read X hashtags and search links."] =
+            "Hace falta Google Chrome para leer hashtags y búsquedas de X.",
         ["Paste a Bunkr file or album link, not the homepage."] = "Pega un enlace de archivo o álbum de Bunkr, no la portada.",
         ["That stream is protected."] = "Ese stream está protegido.",
         ["That site wants a signed-in session. Close Chrome, then paste the link again."] =
@@ -249,6 +264,7 @@ public static class L
     [
         (new Regex(@"^Saved (\d+) of (\d+) files\.$", RegexOptions.CultureInvariant), "Guardados $1 de $2 archivos."),
         (new Regex(@"^Reading the whole profile… (\d+:\d\d)$", RegexOptions.CultureInvariant), "Leyendo todo el perfil… $1"),
+        (new Regex(@"^Reading posts… (\d+:\d\d)$", RegexOptions.CultureInvariant), "Leyendo publicaciones… $1"),
         (new Regex(@"^Reading link… (\d+:\d\d)$", RegexOptions.CultureInvariant), "Leyendo enlace… $1"),
         (new Regex(@"^Saved (\d+) files \((\d+) as previews\)\.", RegexOptions.CultureInvariant), "Guardados $1 archivos ($2 como vistas previas)."),
         (new Regex(@" MB left$", RegexOptions.CultureInvariant), " MB restantes"),

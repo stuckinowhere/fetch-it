@@ -25,9 +25,20 @@ public sealed record ChromeSignInResult(ChromeSignInStatus Status, IReadOnlyList
 /// so this opens a throwaway profile, waits for Instagram's session cookie over
 /// the DevTools protocol, then closes Chrome. Only instagram.com cookies leave it.
 /// </summary>
-public sealed class ChromeSignIn(string chromePath, string profileRoot, string startUrl)
+public enum ChromeSignInSite
+{
+    Instagram,
+    X
+}
+
+public sealed class ChromeSignIn(
+    string chromePath,
+    string profileRoot,
+    string startUrl,
+    ChromeSignInSite site = ChromeSignInSite.Instagram)
 {
     public const string LoginUrl = "https://www.instagram.com/accounts/login/";
+    public const string XLoginUrl = "https://x.com/i/flow/login";
 
     private static readonly TimeSpan PollEvery = TimeSpan.FromMilliseconds(700);
     private static readonly TimeSpan StartupLimit = TimeSpan.FromSeconds(20);
@@ -79,8 +90,9 @@ public sealed class ChromeSignIn(string chromePath, string profileRoot, string s
                 while (!chrome.HasExited)
                 {
                     var json = await SendAsync(socket, "Storage.getCookies", cancellationToken).ConfigureAwait(false);
-                    var cookies = InstagramCookies(json);
-                    if (HasSession(cookies))
+                    var cookies = site == ChromeSignInSite.X ? XCookies(json) : InstagramCookies(json);
+                    var signedIn = site == ChromeSignInSite.X ? HasXSession(cookies) : HasSession(cookies);
+                    if (signedIn)
                         return new ChromeSignInResult(ChromeSignInStatus.SignedIn, cookies);
                     await Task.Delay(PollEvery, cancellationToken).ConfigureAwait(false);
                 }
@@ -187,6 +199,19 @@ public sealed class ChromeSignIn(string chromePath, string profileRoot, string s
 
     /// <summary>Instagram cookies from a Storage.getCookies reply; everything else is dropped.</summary>
     internal static IReadOnlyList<CookieRow> InstagramCookies(string json)
+        => FilterCookies(json, host =>
+            host.Equals("instagram.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".instagram.com", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>X / Twitter cookies from a Storage.getCookies reply; everything else is dropped.</summary>
+    internal static IReadOnlyList<CookieRow> XCookies(string json)
+        => FilterCookies(json, host =>
+            host.Equals("x.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".x.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("twitter.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".twitter.com", StringComparison.OrdinalIgnoreCase));
+
+    private static IReadOnlyList<CookieRow> FilterCookies(string json, Func<string, bool> keepHost)
     {
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("result", out var result)
@@ -199,8 +224,7 @@ public sealed class ChromeSignIn(string chromePath, string profileRoot, string s
         {
             var domain = Text(cookie, "domain");
             var host = domain.TrimStart('.');
-            if (!host.Equals("instagram.com", StringComparison.OrdinalIgnoreCase)
-                && !host.EndsWith(".instagram.com", StringComparison.OrdinalIgnoreCase))
+            if (!keepHost(host))
                 continue;
 
             var session = cookie.TryGetProperty("session", out var s) && s.ValueKind == JsonValueKind.True;
@@ -222,6 +246,9 @@ public sealed class ChromeSignIn(string chromePath, string profileRoot, string s
 
     internal static bool HasSession(IEnumerable<CookieRow> cookies)
         => cookies.Any(row => row.Name == "sessionid" && !string.IsNullOrWhiteSpace(row.Value));
+
+    internal static bool HasXSession(IEnumerable<CookieRow> cookies)
+        => cookies.Any(row => row.Name == "auth_token" && !string.IsNullOrWhiteSpace(row.Value));
 
     private static string Text(JsonElement element, string name)
         => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

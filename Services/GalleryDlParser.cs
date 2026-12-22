@@ -161,7 +161,7 @@ public static class GalleryDlParser
             ThumbnailUrl = ThumbnailFor(el, url, isVideo),
             DownloadUrl = HttpsOrNull(url),
             ToolUrl = url?.StartsWith("ytdl:", StringComparison.OrdinalIgnoreCase) == true ? HttpsOrNull(url[5..]) : null,
-            SaveName = InstagramSaveName(el, ext)
+            SaveName = InstagramSaveName(el, ext) ?? XSearchSaveName(el, ext)
         };
         found.Add((item, title, site));
     }
@@ -174,12 +174,46 @@ public static class GalleryDlParser
     {
         if (!string.Equals(ReadString(el, "category"), "instagram", StringComparison.OrdinalIgnoreCase))
             return null;
+        return SafeFileName(ReadString(el, "filename"), ext);
+    }
+
+    /// <summary>
+    /// Stable file name for X search/hashtag listings so overlapping pages
+    /// deduplicate and repeat runs skip already-saved images.
+    /// </summary>
+    internal static string? XSearchSaveName(JsonElement el, string? ext)
+    {
+        if (!string.Equals(ReadString(el, "category"), "twitter", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (!string.Equals(ReadString(el, "subcategory"), "search", StringComparison.OrdinalIgnoreCase))
+            return null;
+
         var name = ReadString(el, "filename");
+        var tweetId = ReadIdString(el, "tweet_id");
+        var stem = !string.IsNullOrEmpty(tweetId) && !string.IsNullOrEmpty(name)
+            ? $"{tweetId}_{name}"
+            : name;
+        return SafeFileName(stem, ext);
+    }
+
+    private static string? SafeFileName(string? name, string? ext)
+    {
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ext) || name.Length > 180
             || !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-')
             || !ext.All(char.IsAsciiLetterOrDigit) || ext.Length > 5)
             return null;
         return $"{name}.{ext}";
+    }
+
+    private static string? ReadIdString(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var id) && id > 0)
+            return id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return null;
     }
 
     private static string? ThumbnailFor(JsonElement payload, string? mediaUrl, bool isVideo)

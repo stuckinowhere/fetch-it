@@ -26,9 +26,46 @@ internal static class InstagramSignInFlow
         return await WithBuiltInWindowAsync(owner, cancellationToken);
     }
 
-    private static async Task<bool> WithBuiltInWindowAsync(Window owner, CancellationToken cancellationToken)
+    public static async Task<bool> RunXAsync(Window owner, CancellationToken cancellationToken)
     {
-        var window = new InstagramLoginWindow();
+        // Launch clean Chrome (without --remote-debugging-port) on the persistent
+        // x-browser profile so Google/Apple/X sign-in are not blocked.
+        if (ChromeSignIn.FindChrome() is { } chrome)
+        {
+            Directory.CreateDirectory(XBrowserService.ProfileDir);
+            var start = new System.Diagnostics.ProcessStartInfo(chrome) { UseShellExecute = false };
+            start.ArgumentList.Add($"--user-data-dir={XBrowserService.ProfileDir}");
+            start.ArgumentList.Add("--no-first-run");
+            start.ArgumentList.Add("--no-default-browser-check");
+            start.ArgumentList.Add(ChromeSignIn.XLoginUrl);
+            try
+            {
+                using var proc = System.Diagnostics.Process.Start(start);
+                if (proc is not null)
+                {
+                    await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                    return XBrowserService.HasSavedProfile();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return XBrowserService.HasSavedProfile();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Could not start Chrome for X sign-in: {ex.Message}");
+            }
+        }
+
+        return await WithBuiltInWindowAsync(owner, cancellationToken, ChromeSignInSite.X);
+    }
+
+    private static async Task<bool> WithBuiltInWindowAsync(
+        Window owner,
+        CancellationToken cancellationToken,
+        ChromeSignInSite site = ChromeSignInSite.Instagram)
+    {
+        var window = new InstagramLoginWindow(site);
         await using var close = cancellationToken.Register(() =>
         {
             Dispatcher.UIThread.Post(() =>
@@ -38,6 +75,8 @@ internal static class InstagramSignInFlow
             });
         });
         var result = await window.ShowDialog<bool>(owner);
-        return result && SessionCookies.HasUsableFile();
+        return result && (site == ChromeSignInSite.X
+            ? XSessionCookies.HasUsableFile()
+            : SessionCookies.HasUsableFile());
     }
 }

@@ -9,21 +9,25 @@ public sealed class GalleryDlService
         string url,
         IProgress<FetchProgress>? progress,
         CancellationToken cancellationToken,
-        bool wholeProfile = false)
+        bool wholeProfile = false,
+        bool imagesOnly = false)
     {
         progress?.Report(new FetchProgress { Status = "Getting tools…" });
         var tools = await ToolBootstrapper.EnsureAsync(new Progress<string>(_ =>
         {
             progress?.Report(new FetchProgress { Status = "Getting tools…" });
         }), cancellationToken).ConfigureAwait(false);
-        progress?.Report(new FetchProgress { Status = wholeProfile ? "Reading the whole profile…" : "Reading link…" });
+        var isX = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsX(uri);
+        var readLabel = wholeProfile
+            ? (isX ? "Reading posts…" : "Reading the whole profile…")
+            : "Reading link…";
+        progress?.Report(new FetchProgress { Status = readLabel });
         if (string.IsNullOrEmpty(tools.GalleryDl))
             throw new InvalidOperationException(ShortError(url, ""));
         if (wholeProfile)
-            return await ListProfileAsync(url, tools, progress, cancellationToken).ConfigureAwait(false);
+            return await ListProfileAsync(url, tools, progress, cancellationToken, imagesOnly).ConfigureAwait(false);
 
-        var social = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsSocialPostHost(uri);
-        using var cookies = SessionCookies.BindForTool(social);
+        using var cookies = BindCookies(url);
         var args = new List<string>
         {
             "--dump-json",
@@ -73,10 +77,11 @@ public sealed class GalleryDlService
         string url,
         ToolPaths tools,
         IProgress<FetchProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool imagesOnly = false)
     {
-        var social = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsSocialPostHost(uri);
-        using var cookies = SessionCookies.BindForTool(social);
+        var isX = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsX(uri);
+        using var cookies = BindCookies(url);
         using var staging = ToolStaging.Create();
         var args = new List<string>
         {
@@ -84,15 +89,30 @@ public sealed class GalleryDlService
             "--no-skip",
             "-D", staging.Folder,
             "-o", "path-extended=false",
-            "-o", "extractor.instagram.sleep-request=1.0-2.0",
-            "-o", "extractor.instagram.include=" + InstagramTabs,
             "-o", ListingOption(staging.Folder)
         };
+        if (isX)
+        {
+            args.AddRange([
+                "-o", "extractor.twitter.sleep-request=1.0-2.5",
+                "-o", "extractor.twitter.search-pagination=cursor",
+                "-o", "extractor.twitter.search-stop=10"
+            ]);
+            if (imagesOnly)
+                args.AddRange(["-o", "extractor.twitter.videos=false"]);
+        }
+        else
+        {
+            args.AddRange([
+                "-o", "extractor.instagram.sleep-request=1.0-2.0",
+                "-o", "extractor.instagram.include=" + InstagramTabs
+            ]);
+        }
         AddHostOptions(args, url);
         args.AddRange(cookies.Arguments);
         args.Add(url);
 
-        var listing = new ProfileListing();
+        var listing = new ProfileListing(site: isX ? "X" : "Instagram");
         using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var watcher = WatchListingAsync(listing, progress, running);
         var finished = false;
@@ -166,7 +186,7 @@ public sealed class GalleryDlService
             include = new[]
             {
                 "_url", "url", "display_url", "filename", "extension", "category", "subcategory",
-                "type", "title", "description", "content", "thumbnail", "thumbnail_url", "duration"
+                "type", "title", "description", "content", "thumbnail", "thumbnail_url", "duration", "tweet_id"
             }
         };
         using var json = JsonSerializer.SerializeToDocument(writer);
@@ -396,8 +416,8 @@ public sealed class GalleryDlService
             throw new InvalidOperationException(ShortError(url, ""));
 
         var done = 0;
-        var social = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsSocialPostHost(uri);
-        using var cookies = SessionCookies.BindForTool(social);
+        var isInstagram = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsInstagram(uri);
+        using var cookies = BindCookies(url);
         using var staging = ToolStaging.Create();
         var args = new List<string>
         {
@@ -405,7 +425,7 @@ public sealed class GalleryDlService
             "--no-mtime",
             "-o", "path-extended=false"
         };
-        if (wholeProfile)
+        if (wholeProfile && isInstagram)
             args.AddRange(["-o", "extractor.instagram.include=" + InstagramTabs]);
         AddHostOptions(args, url);
         args.AddRange(cookies.Arguments);
@@ -567,12 +587,35 @@ public sealed class GalleryDlService
             args.AddRange(["-o", "extractor.gofile.api-token=" + token]);
     }
 
+    private static ToolCookieSession BindCookies(string url)
+    {
+        if (!MediaRouter.TryParseHttpUrl(url, out var uri))
+            return new ToolCookieSession([]);
+        if (MediaRouter.IsSocialPostHost(uri))
+            return SessionCookies.BindForTool(true);
+        if (MediaRouter.IsX(uri))
+            return XSessionCookies.BindForTool(true);
+        return new ToolCookieSession([]);
+    }
+
     private static string ShortError(string url, string text)
     {
         if (MediaRouter.LooksPrivate(text))
             return MediaRouter.PublicOnlyMessage;
-        var social = MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsSocialPostHost(uri);
+        if (MediaRouter.TryParseHttpUrl(url, out var uri) && MediaRouter.IsX(uri))
+            return ReadXError(MediaRouter.IsXTimeline(url), XSessionCookies.HasUsableFile(), text);
+        var social = uri is not null && MediaRouter.IsSocialPostHost(uri);
         return ReadError(social, SessionCookies.HasUsableFile(), text);
+    }
+
+    internal static string ReadXError(bool timeline, bool hasSavedSession, string text)
+    {
+        if (text.Contains("DenySuspendedUsers", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("temporarily locked", StringComparison.OrdinalIgnoreCase))
+            return MediaRouter.XAccountRestrictedMessage;
+        if (LooksLikeLoginRequired(text) || (timeline && !hasSavedSession))
+            return MediaRouter.XSessionMessage;
+        return "Could not read that link.";
     }
 
     /// <summary>
@@ -590,5 +633,8 @@ public sealed class GalleryDlService
         => LoginMarkers.Any(marker => text.Contains(marker, StringComparison.OrdinalIgnoreCase));
 
     private static readonly string[] LoginMarkers =
-        ["accounts/login", "login page", "login required", "unauthorized", "challenge", "checkpoint"];
+        [
+            "accounts/login", "login page", "login required", "unauthorized", "challenge", "checkpoint",
+            "authrequired", "authenticated cookies"
+        ];
 }

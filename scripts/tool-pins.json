@@ -15,7 +15,7 @@
     "sha256": "f0d36ecbbdd3bcfac3efa078c96c7271c2e68b3810595552ac3b7f17e9a65c52"
   },
   "galleryDlExe": {
-    "url": "https://codeberg.org/mikf/gallery-dl/releases/download/v1.32.19/gallery-dl.exe",
-    "sha256": "4dda3f14efbc8a8e616af1fc7e1e88d795995326b47692453e620117254dec18"
+    "url": "https://codeberg.org/mikf/gallery-dl/releases/download/v1.32.23/gallery-dl.exe",
+    "sha256": "558efa58ac58504c2a2612f91598f6d60cd55d7a07bf7b075007c89ad2c68397"
   }
 }

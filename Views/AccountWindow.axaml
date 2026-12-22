@@ -16,36 +16,58 @@
                    FontSize="12"
                    FontWeight="Bold"
                    Foreground="{DynamicResource MutedBrush}" />
-        <StackPanel Spacing="4">
-            <TextBlock Text="Instagram"
-                       FontSize="16"
-                       FontWeight="Bold" />
-            <TextBlock x:Name="Status"
-                       FontSize="14"
-                       FontWeight="Medium"
-                       TextWrapping="Wrap" />
-        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="Instagram"
+                           FontSize="16"
+                           FontWeight="Bold" />
+                <TextBlock x:Name="Status"
+                           FontSize="14"
+                           FontWeight="Medium"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+            <Button x:Name="Primary"
+                    Grid.Column="1"
+                    Classes="fetch"
+                    Height="40"
+                    MinWidth="136"
+                    VerticalAlignment="Center"
+                    Click="OnPrimaryClick">
+                <TextBlock x:Name="PrimaryLabel" />
+            </Button>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="X"
+                           FontSize="16"
+                           FontWeight="Bold" />
+                <TextBlock x:Name="XStatus"
+                           FontSize="14"
+                           FontWeight="Medium"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+            <Button x:Name="XPrimary"
+                    Grid.Column="1"
+                    Classes="fetch"
+                    Height="40"
+                    MinWidth="136"
+                    VerticalAlignment="Center"
+                    Click="OnXPrimaryClick">
+                <TextBlock x:Name="XPrimaryLabel" />
+            </Button>
+        </Grid>
         <TextBlock Text="{x:Static s:L.AccountNote}"
                    FontSize="13"
                    FontWeight="Medium"
                    Foreground="{DynamicResource MutedBrush}"
                    TextWrapping="Wrap" />
-        <Grid ColumnDefinitions="*,Auto,Auto">
+        <Grid ColumnDefinitions="*,Auto">
             <Button Grid.Column="1"
                     Classes="Flat"
-                    Margin="0,0,8,0"
                     Content="{x:Static s:L.Close}"
                     IsCancel="True"
-                    Click="OnCloseClick" />
-            <Button x:Name="Primary"
-                    Grid.Column="2"
-                    Classes="fetch"
-                    Height="48"
-                    MinWidth="160"
                     IsDefault="True"
-                    Click="OnPrimaryClick">
-                <TextBlock x:Name="PrimaryLabel" />
-            </Button>
+                    Click="OnCloseClick" />
         </Grid>
     </StackPanel>
 </Window>

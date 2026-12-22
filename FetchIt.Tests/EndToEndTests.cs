@@ -129,6 +129,7 @@ public class EndToEndTests(ITestOutputHelper output)
         public Task<string?> PickFolderAsync() => Task.FromResult<string?>(null);
         public Task<string?> ReadClipboardAsync() => Task.FromResult<string?>(null);
         public Task<bool> SignInInstagramAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> SignInXAsync(CancellationToken cancellationToken) => Task.FromResult(false);
         public Task ShowUpdateAsync(UpdateCheckResult result) => Task.CompletedTask;
         public Task ShowAlertAsync(string heading, string message, bool isError)
         {
