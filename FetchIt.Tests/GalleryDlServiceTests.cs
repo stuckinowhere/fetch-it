@@ -18,12 +18,14 @@ public class GalleryDlServiceTests
 
     [Theory]
     [InlineData(true, true, "HTTP redirect to login page (https://www.instagram.com/accounts/login/)", true)]
+    [InlineData(true, true, "HTTP redirect to home page (https://www.instagram.com/)", true)]
     [InlineData(true, true, "HttpError: 401 Unauthorized", true)]
     [InlineData(true, true, "Redirected to Challenge page", true)]
     [InlineData(true, true, "NotFoundError: post not found", false)]
     [InlineData(true, true, "", false)]
     [InlineData(true, false, "NotFoundError: post not found", true)]
     [InlineData(false, true, "HTTP redirect to login page", false)]
+    [InlineData(false, true, "HTTP redirect to home page (https://www.instagram.com/)", false)]
     public void Saved_session_survives_failures_that_are_not_about_login(
         bool social, bool hasSavedSession, string toolOutput, bool asksToSignIn)
     {

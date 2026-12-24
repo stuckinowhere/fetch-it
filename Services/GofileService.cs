@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -210,9 +211,8 @@ public sealed class GofileService
 
     private sealed record ListedFolder(MediaProbe Probe, IReadOnlyList<MediaItem> Items, string Token, bool NeedsPassword);
 
-    private ListedFolder? _listed;
-    private string? _listedKey;
-    private long _listedAtMs;
+    private readonly ConcurrentDictionary<string, (ListedFolder Folder, long ListedAtMs)> _listedCache = new(StringComparer.Ordinal);
+    private static readonly SemaphoreSlim TokenGate = new(1, 1);
 
     private async Task<ListedFolder> ListFolderAsync(
         string id,
@@ -221,23 +221,23 @@ public sealed class GofileService
     {
         var key = id + "\n" + (password ?? "");
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (_listed is not null && _listedKey == key && now - _listedAtMs < 120_000)
-            return _listed;
+        if (_listedCache.TryGetValue(key, out var cached) && now - cached.ListedAtMs < 120_000)
+            return cached.Folder;
 
         var token = await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
+        ListedFolder listed;
         try
         {
-            _listed = await FetchFolderAsync(id, password, token, cancellationToken).ConfigureAwait(false);
+            listed = await FetchFolderAsync(id, password, token, cancellationToken).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
             await Task.Delay(800, cancellationToken).ConfigureAwait(false);
-            _listed = await FetchFolderAsync(id, password, token, cancellationToken).ConfigureAwait(false);
+            listed = await FetchFolderAsync(id, password, token, cancellationToken).ConfigureAwait(false);
         }
 
-        _listedKey = key;
-        _listedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        return _listed;
+        _listedCache[key] = (listed, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        return listed;
     }
 
     private async Task<ListedFolder> ListFolderForDownloadAsync(
@@ -247,8 +247,8 @@ public sealed class GofileService
         CancellationToken cancellationToken)
     {
         var key = id + "\n" + (password ?? "");
-        if (_listed is { Items.Count: > 0 } && _listedKey == key)
-            return _listed;
+        if (_listedCache.TryGetValue(key, out var cached) && cached.Folder.Items.Count > 0)
+            return cached.Folder;
 
         if (probe.Items.Any(item => !string.IsNullOrEmpty(item.DownloadUrl)))
         {
@@ -311,35 +311,38 @@ public sealed class GofileService
     private async Task<string> EnsureTokenAsync(CancellationToken cancellationToken)
     {
         var path = TokenPath();
+        var existing = TryReadSavedToken();
+        if (existing is not null)
+            return existing;
+
+        await TokenGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(path))
+            existing = TryReadSavedToken();
+            if (existing is not null)
+                return existing;
+
+            using var http = NewClient();
+            var data = await RequestDataAsync(http, HttpMethod.Post, "/accounts", token: null, query: null, cancellationToken)
+                .ConfigureAwait(false);
+            var token = ReadString(data, "token") ?? "";
+            if (token.Length == 0)
+                throw new InvalidOperationException("Could not read that link.");
+            try
             {
-                var saved = (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)).Trim();
-                if (saved.Length > 8)
-                    return saved;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, token, cancellationToken).ConfigureAwait(false);
             }
-        }
-        catch
-        {
-        }
+            catch
+            {
+            }
 
-        using var http = NewClient();
-        var data = await RequestDataAsync(http, HttpMethod.Post, "/accounts", token: null, query: null, cancellationToken)
-            .ConfigureAwait(false);
-        var token = ReadString(data, "token") ?? "";
-        if (token.Length == 0)
-            throw new InvalidOperationException("Could not read that link.");
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, token, cancellationToken).ConfigureAwait(false);
+            return token;
         }
-        catch
+        finally
         {
+            TokenGate.Release();
         }
-
-        return token;
     }
 
     private static string TokenPath()

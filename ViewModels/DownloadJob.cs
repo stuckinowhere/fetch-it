@@ -73,6 +73,8 @@ public sealed partial class DownloadJob : ObservableObject
 
     internal string Folder { get; set; } = "";
     internal IReadOnlyList<string> SavedNames { get; set; } = [];
+    internal bool IsSeparating { get; set; }
+    internal bool HasSaved { get; private set; }
 
     [ObservableProperty] private string _title;
     [ObservableProperty] private string _statusText;
@@ -104,7 +106,7 @@ public sealed partial class DownloadJob : ObservableObject
     public bool IsOk => State == JobState.Done;
     public bool IsQuiet => State is JobState.Waiting or JobState.Running or JobState.Stopped;
     public bool ShowBar => State == JobState.Running;
-    public bool ShowOpenFolder => State == JobState.Done && Folder.Length > 0;
+    public bool ShowOpenFolder => (State == JobState.Done || HasSaved) && !IsActive && Folder.Length > 0;
     public bool ShowSeparate => State == JobState.Done && !ShowFiles && SavedNames.Count > 1;
     public bool ShowConfirm => State == JobState.Done && ShowFiles;
 
@@ -124,7 +126,11 @@ public sealed partial class DownloadJob : ObservableObject
     internal void Begin(string? status = null)
     {
         if (Cancel.IsCancellationRequested)
+        {
+            var old = Cancel;
             Cancel = new CancellationTokenSource();
+            old.Dispose();
+        }
         Percent = 0;
         IsIndeterminate = true;
         StatusText = L.Translate(status ?? _firstStatus);
@@ -133,12 +139,17 @@ public sealed partial class DownloadJob : ObservableObject
 
     internal void End(JobState state, string status)
     {
+        if (state == JobState.Done)
+            HasSaved = true;
         StatusText = status;
         State = state;
         OnPropertyChanged(nameof(ShowOpenFolder));
         OnPropertyChanged(nameof(ShowSeparate));
+        OnPropertyChanged(nameof(ShowConfirm));
         _finished.TrySetResult();
     }
+
+    internal void Dispose() => Cancel.Dispose();
 
     [RelayCommand]
     private void Stop()

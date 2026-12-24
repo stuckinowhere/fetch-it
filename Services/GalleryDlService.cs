@@ -66,6 +66,7 @@ public sealed class GalleryDlService
         var probe = GalleryDlParser.Parse(json);
         if (probe.FileCount > 0 && probe.Items.Count > 0)
             return probe;
+        AppLog.Warn($"gallery-dl probe returned no media for {AppLog.SafeUrl(url)}:\n{text}");
         throw new InvalidOperationException(ShortError(url, text));
     }
 
@@ -236,7 +237,7 @@ public sealed class GalleryDlService
             try
             {
                 if (jobs.Count > 0)
-                    await DownloadDirectAsync(jobs, progress, cancellationToken, grandTotal).ConfigureAwait(false);
+                    await DownloadDirectAsync(jobs, progress, cancellationToken, grandTotal, duplicate).ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
@@ -323,10 +324,12 @@ public sealed class GalleryDlService
         IReadOnlyList<(string Url, string Path)> jobs,
         IProgress<FetchProgress> progress,
         CancellationToken cancellationToken,
-        int grandTotal = 0)
+        int grandTotal = 0,
+        DuplicateChoice duplicate = DuplicateChoice.Overwrite)
     {
         using var handler = HttpFetch.CreateHandler(maxConnectionsPerServer: ParallelStore.Files);
         using var http = HttpFetch.CreateClient(handler, Timeout.InfiniteTimeSpan);
+        var keepBoth = duplicate == DuplicateChoice.KeepBoth;
         var leftover = jobs.ToList();
         var total = jobs.Count;
         var shownTotal = Math.Max(grandTotal, total);
@@ -351,16 +354,16 @@ public sealed class GalleryDlService
                     {
                         if (total == 1)
                         {
-                            await HttpFetch.SaveStreamAsync(http, job.Url, job.Path, token, progress)
+                            await HttpFetch.SaveStreamAsync(http, job.Url, job.Path, token, progress, keepBoth: keepBoth)
                                 .ConfigureAwait(false);
                             Interlocked.Increment(ref done);
                         }
                         else
                         {
-                            await HttpFetch.SaveStreamAsync(http, job.Url, job.Path, token)
+                            var savedPath = await HttpFetch.SaveStreamAsync(http, job.Url, job.Path, token, keepBoth: keepBoth)
                                 .ConfigureAwait(false);
                             var n = Interlocked.Increment(ref done);
-                            var saved = Interlocked.Add(ref bytes, new FileInfo(job.Path).Length);
+                            var saved = Interlocked.Add(ref bytes, new FileInfo(savedPath).Length);
                             progress.Report(new FetchProgress
                             {
                                 Percent = 100.0 * n / shownTotal,
@@ -635,6 +638,6 @@ public sealed class GalleryDlService
     private static readonly string[] LoginMarkers =
         [
             "accounts/login", "login page", "login required", "unauthorized", "challenge", "checkpoint",
-            "authrequired", "authenticated cookies"
+            "authrequired", "authenticated cookies", "redirect to home page"
         ];
 }

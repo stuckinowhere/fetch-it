@@ -47,6 +47,8 @@ public sealed class XBrowserService
         }
     }
 
+    private static readonly SemaphoreSlim BrowserGate = new(1, 1);
+
     private int _nextId;
 
     public async Task<MediaProbe> ProbeAsync(
@@ -57,13 +59,30 @@ public sealed class XBrowserService
         var chromePath = ChromeSignIn.FindChrome()
             ?? throw new InvalidOperationException("Google Chrome is required to read X hashtags and search links.");
 
+        progress?.Report(new FetchProgress { Status = "Opening X in Chrome…" });
+        await BrowserGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await ProbeLockedAsync(chromePath, url, progress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            BrowserGate.Release();
+        }
+    }
+
+    private async Task<MediaProbe> ProbeLockedAsync(
+        string chromePath,
+        string url,
+        IProgress<FetchProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         var targetUrls = TargetUrls(url);
         var firstUrl = targetUrls[0];
         Directory.CreateDirectory(ProfileDir);
         // Remove any stale DevToolsActivePort left over from a previous run so we
         // wait for the newly launched Chrome instance's port instead of a dead one.
         HttpFetch.TryDelete(Path.Combine(ProfileDir, "DevToolsActivePort"));
-        progress?.Report(new FetchProgress { Status = "Opening X in Chrome…" });
 
         var chrome = Start(chromePath, ProfileDir, firstUrl);
         if (chrome is null)

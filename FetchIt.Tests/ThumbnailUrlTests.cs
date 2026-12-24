@@ -14,6 +14,8 @@ public class ThumbnailUrlTests
     [Theory]
     [InlineData("https://pbs.twimg.com/media/abc.jpg:large", "https://pbs.twimg.com/media/abc?format=jpg&name=orig")]
     [InlineData("https://pbs.twimg.com/media/abc.png", "https://pbs.twimg.com/media/abc?format=png&name=orig")]
+    [InlineData("https://pbs.twimg.com/media/abc?format=png&name=orig", "https://pbs.twimg.com/media/abc?format=png&name=orig")]
+    [InlineData("https://pbs.twimg.com/media/abc?format=webp&name=small", "https://pbs.twimg.com/media/abc?format=webp&name=orig")]
     [InlineData("https://video.twimg.com/ext_tw_video/1/pu/vid/720x720/a.mp4", "https://video.twimg.com/ext_tw_video/1/pu/vid/720x720/a.mp4")]
     public void X_save_uses_orig_still_or_keeps_video(string source, string expected)
         => Assert.Equal(expected, ThumbnailUrl.ForSave(source));

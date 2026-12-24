@@ -165,7 +165,10 @@ public static class ThumbnailUrl
 
         var file = Path.GetFileNameWithoutExtension(path);
         var dir = path[..path.LastIndexOf('/')];
-        var ext = Path.GetExtension(path).Trim('.').ToLowerInvariant();
+        var queryFormat = Regex.Match(uri.Query, @"[?&]format=([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+        var ext = queryFormat.Success
+            ? queryFormat.Groups[1].Value.ToLowerInvariant()
+            : Path.GetExtension(path).Trim('.').ToLowerInvariant();
         if (ext is not ("png" or "webp" or "gif"))
             ext = "jpg";
         return $"https://{host}{dir}/{file}?format={ext}&name=orig";

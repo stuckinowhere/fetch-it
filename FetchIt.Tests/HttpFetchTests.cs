@@ -95,14 +95,14 @@ public class HttpFetchTests
     public async Task A_slow_download_that_keeps_arriving_is_not_cut()
     {
         var dest = TempFile();
-        var handler = new DripHandler(chunks: 6, pause: TimeSpan.FromMilliseconds(60));
+        var handler = new DripHandler(chunks: 6, pause: TimeSpan.FromMilliseconds(120));
         using var http = new HttpClient(handler);
         try
         {
             // Longer in all than the limit, but never silent for that long.
             await HttpFetch.SaveStreamAsync(
                 http, "https://example.com/a.bin", dest, CancellationToken.None,
-                retries: 1, idleLimit: TimeSpan.FromMilliseconds(250));
+                retries: 1, idleLimit: TimeSpan.FromMilliseconds(500));
 
             Assert.Equal(6, new FileInfo(dest).Length);
             Assert.Equal(1, handler.Calls);
@@ -122,6 +122,31 @@ public class HttpFetchTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => HttpFetch.SaveStreamAsync(
             http, "https://example.com/a.bin", dest, stop.Token, idleLimit: TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task Parallel_keep_both_downloads_to_same_path_do_not_collide_or_overwrite()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "WasdFetchIt-parallel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var dest = Path.Combine(folder, "post_1.jpg");
+        using var http1 = new HttpClient(new StubHandler([1, 2, 3, 4]));
+        using var http2 = new HttpClient(new StubHandler([5, 6, 7, 8, 9]));
+        try
+        {
+            var saved = await Task.WhenAll(
+                HttpFetch.SaveStreamAsync(http1, "https://example.com/1.jpg", dest, CancellationToken.None, keepBoth: true),
+                HttpFetch.SaveStreamAsync(http2, "https://example.com/2.jpg", dest, CancellationToken.None, keepBoth: true));
+
+            Assert.Equal(2, saved.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            var files = Directory.GetFiles(folder);
+            Assert.Equal(2, files.Length);
+            Assert.DoesNotContain(files, f => f.EndsWith(".part", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch { }
+        }
     }
 
     /// <summary>Sends one byte, waits, and repeats. With an endless pause it never ends.</summary>

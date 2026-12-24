@@ -45,7 +45,9 @@ internal static class HttpFetch
         return http;
     }
 
-    internal static async Task SaveStreamAsync(
+    private static readonly object MoveGate = new();
+
+    internal static async Task<string> SaveStreamAsync(
         HttpClient http,
         string url,
         string dest,
@@ -56,13 +58,15 @@ internal static class HttpFetch
         bool resume = false,
         bool http11 = false,
         Action<HttpRequestMessage>? configure = null,
-        TimeSpan? idleLimit = null)
+        TimeSpan? idleLimit = null,
+        bool keepBoth = false)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(dest));
         if (!string.IsNullOrEmpty(folder))
             Directory.CreateDirectory(folder);
 
-        var part = dest + ".part";
+        // Unique temp file when not resuming so parallel jobs targeting the same name never collide.
+        var part = resume ? dest + ".part" : $"{dest}.{Guid.NewGuid():N}.part";
         Exception? last = null;
         for (var attempt = 0; attempt < retries; attempt++)
         {
@@ -70,13 +74,14 @@ internal static class HttpFetch
                 await Task.Delay(retryDelayMs * attempt, cancellationToken).ConfigureAwait(false);
             try
             {
-                await SaveOnceAsync(
-                    http, url, dest, part, progress, resume, http11, configure, idleLimit ?? IdleLimit, cancellationToken)
+                return await SaveOnceAsync(
+                    http, url, dest, part, progress, resume, http11, configure, idleLimit ?? IdleLimit, keepBoth, cancellationToken)
                     .ConfigureAwait(false);
-                return;
             }
             catch (OperationCanceledException)
             {
+                if (!resume)
+                    TryDelete(part);
                 throw;
             }
             catch (Exception ex)
@@ -99,7 +104,7 @@ internal static class HttpFetch
         return have > 0;
     }
 
-    private static async Task SaveOnceAsync(
+    private static async Task<string> SaveOnceAsync(
         HttpClient http,
         string url,
         string dest,
@@ -109,6 +114,7 @@ internal static class HttpFetch
         bool http11,
         Action<HttpRequestMessage>? configure,
         TimeSpan idleLimit,
+        bool keepBoth,
         CancellationToken cancellationToken)
     {
         // Cancelled by silence, not by the user: the caller sees a failed try and repeats it.
@@ -116,7 +122,7 @@ internal static class HttpFetch
         idle.CancelAfter(idleLimit);
         try
         {
-            await CopyOnceAsync(http, url, dest, part, progress, resume, http11, configure, idleLimit, idle, cancellationToken)
+            return await CopyOnceAsync(http, url, dest, part, progress, resume, http11, configure, idleLimit, idle, keepBoth, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -127,7 +133,7 @@ internal static class HttpFetch
         }
     }
 
-    private static async Task CopyOnceAsync(
+    private static async Task<string> CopyOnceAsync(
         HttpClient http,
         string url,
         string dest,
@@ -138,6 +144,7 @@ internal static class HttpFetch
         Action<HttpRequestMessage>? configure,
         TimeSpan idleLimit,
         CancellationTokenSource idle,
+        bool keepBoth,
         CancellationToken cancellationToken)
     {
         var have = resume && ShouldResume(part, out var existing) ? existing : 0L;
@@ -219,19 +226,38 @@ internal static class HttpFetch
             if (resume && total is { } expected && fileWritten < expected)
                 throw new IOException("Incomplete download.");
 
-            File.Move(part, dest, overwrite: true);
+            var finalDest = MoveIntoPlace(part, dest, keepBoth);
             progress?.Report(new FetchProgress
             {
                 Percent = 100,
                 HasPercent = true,
                 Status = "Saved"
             });
+            return finalDest;
         }
         catch
         {
             if (!resume)
                 TryDelete(part);
             throw;
+        }
+    }
+
+    private static string MoveIntoPlace(string part, string dest, bool keepBoth)
+    {
+        if (!keepBoth)
+        {
+            File.Move(part, dest, overwrite: true);
+            return dest;
+        }
+
+        lock (MoveGate)
+        {
+            var target = File.Exists(dest)
+                ? SaveClash.UniquePath(Path.GetDirectoryName(Path.GetFullPath(dest))!, Path.GetFileName(dest))
+                : dest;
+            File.Move(part, target, overwrite: false);
+            return target;
         }
     }
 

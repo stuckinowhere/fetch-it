@@ -15,6 +15,7 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
     private static readonly TimeSpan ScrollPause = TimeSpan.FromMilliseconds(150);
 
     private CancellationTokenSource? _cts;
+    private volatile bool _isLoading;
 
     private readonly int _decodeWidth;
     private readonly bool _tile;
@@ -59,15 +60,17 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
     [ObservableProperty] private double _tileWidth = 320;
     [ObservableProperty] private double _tileImageHeight = 180;
 
-    internal bool IsLoading => _cts is not null;
+    internal bool IsLoading => _isLoading;
 
     /// <summary>A profile can have thousands of tiles, so only those on screen hold a picture.</summary>
     public void Show()
     {
         if (_thumbnail is null || _cts is not null)
             return;
-        _cts = new CancellationTokenSource();
-        _ = LoadAsync(_thumbnail, _cts.Token);
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        _isLoading = true;
+        _ = LoadAsync(_thumbnail, cts);
     }
 
     public void Hide()
@@ -76,8 +79,9 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
             Dispose();
     }
 
-    private async Task LoadAsync(string url, CancellationToken token)
+    private async Task LoadAsync(string url, CancellationTokenSource cts)
     {
+        var token = cts.Token;
         try
         {
             if (_tile)
@@ -86,6 +90,8 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
+            if (ReferenceEquals(_cts, cts))
+                _isLoading = false;
             return;
         }
 
@@ -109,7 +115,7 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
                         || type.Contains("json", StringComparison.OrdinalIgnoreCase))
                         continue;
                     await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                    var ms = new MemoryStream();
+                    using var ms = new MemoryStream();
                     await stream.CopyToAsync(ms, token).ConfigureAwait(false);
                     if (ms.Length < 32)
                         continue;
@@ -134,6 +140,8 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
         }
         finally
         {
+            if (ReferenceEquals(_cts, cts))
+                _isLoading = false;
             ImageThrottle.Release();
         }
     }
@@ -153,9 +161,11 @@ public sealed partial class PreviewCard : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        _cts?.Cancel();
-        _cts?.Dispose();
+        _isLoading = false;
+        var cts = _cts;
         _cts = null;
+        cts?.Cancel();
+        cts?.Dispose();
         var shown = Image;
         Image = null;
         shown?.Dispose();

@@ -160,7 +160,8 @@ public partial class MainWindow : Window, IUiHost
 
     /// <summary>
     /// The link box has one line, and a plain paste would drop the line ends
-    /// between several links. They go in with a space between them.
+    /// between several links. They go in with a space between them, preserving
+    /// any links already in the box when pasting at the caret.
     /// </summary>
     private async void OnLinkPasting(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -172,14 +173,24 @@ public partial class MainWindow : Window, IUiHost
             return;
 
         var links = MainViewModel.SplitLinks(text);
-        if (links.Count > 1)
-        {
-            vm.Url = string.Join(' ', links);
-            box.CaretIndex = vm.Url.Length;
+        var inserted = links.Count > 1
+            ? string.Join(' ', links)
+            : text.ReplaceLineEndings(" ").Trim();
+        if (inserted.Length == 0)
             return;
+
+        if (links.Count > 0)
+        {
+            var current = box.Text ?? "";
+            var start = Math.Clamp(Math.Min(box.SelectionStart, box.SelectionEnd), 0, current.Length);
+            var end = Math.Clamp(Math.Max(box.SelectionStart, box.SelectionEnd), 0, current.Length);
+            if (start > 0 && !char.IsWhiteSpace(current[start - 1]))
+                inserted = " " + inserted;
+            if (end < current.Length && !char.IsWhiteSpace(current[end]))
+                inserted += " ";
         }
 
-        box.SelectedText = text.ReplaceLineEndings(" ").Trim();
+        box.SelectedText = inserted;
     }
 
     private void ShowExisting()

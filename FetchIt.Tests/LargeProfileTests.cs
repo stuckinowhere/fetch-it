@@ -302,4 +302,24 @@ public class LargeProfileTests
         Assert.False(card.IsLoading);
         card.Dispose();
     }
+
+    [Fact]
+    public async Task A_tile_stops_reporting_loading_when_its_load_finishes()
+    {
+        // A non-image URL exits LoadAsync immediately without hitting the network.
+        var card = new PreviewCard(
+            new MediaItem { Kind = MediaKind.Image, ThumbnailUrl = "https://x.com/not-an-image" },
+            tile: true);
+        try
+        {
+            card.Show();
+            for (var i = 0; i < 100 && card.IsLoading; i++)
+                await Task.Delay(20);
+            Assert.False(card.IsLoading);
+        }
+        finally
+        {
+            card.Dispose();
+        }
+    }
 }

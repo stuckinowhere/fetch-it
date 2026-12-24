@@ -213,6 +213,33 @@ public sealed class DownloadListTests : IDisposable
         Assert.Equal(ParallelStore.DefaultFiles, ParallelStore.Files);
     }
 
+    [Fact]
+    public async Task A_separating_job_does_not_take_a_parallel_download_slot_and_keeps_open_folder_on_error()
+    {
+        var vm = new MainViewModel { LinksAtOnce = 1 };
+        var first = Add(vm, "https://x.com/a/status/1");
+        vm.StartWaitingJobs();
+        first.Work.SetResult("Saved.");
+        await first.Job.Finished;
+
+        // Simulate people-check running on the finished download.
+        first.Job.IsSeparating = true;
+        first.Job.Begin("Checking people…");
+
+        var second = Add(vm, "https://x.com/a/status/2");
+        vm.StartWaitingJobs();
+
+        Assert.Equal(JobState.Running, second.Job.State);
+
+        // Even if people-check fails, the finished download keeps Open folder.
+        first.Job.IsSeparating = false;
+        first.Job.End(JobState.Failed, "error");
+        Assert.True(first.Job.ShowOpenFolder);
+
+        second.Work.SetResult("ok");
+        await second.Job.Finished;
+    }
+
     private static async Task WaitFor(Func<bool> condition)
     {
         for (var i = 0; i < 200 && !condition(); i++)

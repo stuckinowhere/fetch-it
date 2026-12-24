@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -30,6 +31,8 @@ public partial class MainViewModel : ObservableObject
     private int _probeVersion;
     private string? _probingUrl;
     private CancellationTokenSource? _peopleCts;
+    private readonly object _peopleGate = new();
+    private const int MaxPreviewPeopleCheck = 200;
     private int _checkingUpdates;
     private double _viewportWidth;
     private double _viewportHeight;
@@ -166,7 +169,10 @@ public partial class MainViewModel : ObservableObject
     // A new link stops the reading of the old one. Downloads in the list go on.
     partial void OnUrlChanged(string value)
     {
+        Interlocked.Increment(ref _probeVersion);
+        _probingUrl = null;
         _probeCts?.Cancel();
+        IsProbing = false;
         ClearResult();
         HideWork();
         OnPropertyChanged(nameof(FetchLabel));
@@ -299,11 +305,9 @@ public partial class MainViewModel : ObservableObject
         }
 
         var version = Interlocked.Increment(ref _probeVersion);
-        var previous = _probeCts;
-        previous?.Cancel();
-        var cts = new CancellationTokenSource();
+        _probeCts?.Cancel();
+        using var cts = new CancellationTokenSource();
         _probeCts = cts;
-        previous?.Dispose();
 
         var requested = Url.Trim();
         _probingUrl = requested;
@@ -340,8 +344,13 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            if (_probeCts == cts)
+                _probeCts = null;
             if (version == _probeVersion)
+            {
+                _probingUrl = null;
                 IsProbing = false;
+            }
         }
     }
 
@@ -354,6 +363,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        var url = Url.Trim();
         var probe = SelectedProbe(Probe!);
         if (probe.Items.Count == 0)
             return;
@@ -384,7 +394,7 @@ public partial class MainViewModel : ObservableObject
 
         try
         {
-            if (await ChooseMediaAsync(probe, Url) is not { } chosen)
+            if (await ChooseMediaAsync(probe, url) is not { } chosen)
                 return;
             probe = chosen;
         }
@@ -395,7 +405,6 @@ public partial class MainViewModel : ObservableObject
         }
 
         // The download goes to the list, and the link box is free for the next link.
-        var url = Url.Trim();
         if (IsInTheList(url))
             return;
         var chosenProbe = probe;
@@ -418,6 +427,11 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     private async Task QueueLinksAsync(IReadOnlyList<string> links)
     {
+        Interlocked.Increment(ref _probeVersion);
+        _probingUrl = null;
+        _probeCts?.Cancel();
+        IsProbing = false;
+
         try
         {
             // One sign-in for all of them, before any starts.
@@ -451,7 +465,10 @@ public partial class MainViewModel : ObservableObject
     private bool _separating;
 
     private bool IsInTheList(string url)
-        => Downloads.Any(job => job.IsActive && string.Equals(job.Url, url, StringComparison.Ordinal));
+    {
+        lock (_jobGate)
+            return Downloads.Any(job => job.IsActive && string.Equals(job.Url, url, StringComparison.Ordinal));
+    }
 
     /// <summary>Adds a waiting row at the top of the list. StartWaitingJobs starts it.</summary>
     internal DownloadJob Enqueue(
@@ -474,14 +491,17 @@ public partial class MainViewModel : ObservableObject
         {
             Folder = folder ?? SaveFolderFor(FolderPath, url)
         };
-        Downloads.Insert(0, job);
+        lock (_jobGate)
+            Downloads.Insert(0, job);
         OnPropertyChanged(nameof(HasDownloads));
         return job;
     }
 
     private void RemoveJob(DownloadJob job)
     {
-        Downloads.Remove(job);
+        lock (_jobGate)
+            Downloads.Remove(job);
+        job.Dispose();
         OnPropertyChanged(nameof(HasDownloads));
     }
 
@@ -490,7 +510,7 @@ public partial class MainViewModel : ObservableObject
     {
         lock (_jobGate)
         {
-            while (Downloads.Count(job => job.State == JobState.Running) < LinksAtOnce
+            while (Downloads.Count(job => job.State == JobState.Running && !job.IsSeparating) < LinksAtOnce
                    && Downloads.LastOrDefault(job => job.State == JobState.Waiting) is { } next)
                 _ = RunJobAsync(next);
         }
@@ -534,6 +554,15 @@ public partial class MainViewModel : ObservableObject
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 throw new InvalidOperationException(ProbeTimeoutMessage(job.Url));
+            }
+            catch (InvalidOperationException ex) when (
+                ex.Message == MediaRouter.InstagramSessionMessage
+                && MediaRouter.TryParseHttpUrl(job.Url, out var igUri)
+                && MediaRouter.IsInstagram(igUri))
+            {
+                SessionCookies.SignOut();
+                PostOnUi(RefreshAccount);
+                throw;
             }
         }
 
@@ -633,6 +662,8 @@ public partial class MainViewModel : ObservableObject
             return;
 
         _separating = true;
+        var previousStatus = job.StatusText;
+        job.IsSeparating = true;
         job.Begin("Getting the people detector…");
         try
         {
@@ -642,7 +673,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            job.End(JobState.Stopped, L.T("Stopped."));
+            job.End(JobState.Done, previousStatus);
         }
         catch (Exception ex)
         {
@@ -651,6 +682,7 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
+            job.IsSeparating = false;
             _separating = false;
             StartWaitingJobs();
         }
@@ -852,11 +884,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>After a selectable preview loads, unchecks the photos without people.</summary>
     private async Task CheckPreviewPeopleAsync(MediaProbe probe)
     {
-        if (!CanSelect)
+        if (!CanSelect || PreviewCards.Count > MaxPreviewPeopleCheck)
             return;
-        _peopleCts?.Cancel();
         var cts = new CancellationTokenSource();
-        _peopleCts = cts;
+        lock (_peopleGate)
+        {
+            _peopleCts?.Cancel();
+            _peopleCts = cts;
+        }
         var token = cts.Token;
         try
         {
@@ -878,11 +913,14 @@ public partial class MainViewModel : ObservableObject
                 await Task.Delay(100, token).ConfigureAwait(false);
             }
 
-            var tools = await ToolBootstrapper.EnsureAsync(null, token).ConfigureAwait(false);
+            if (!ReferenceEquals(Probe, probe))
+                return;
+
+            await ToolBootstrapper.EnsureAsync(null, token).ConfigureAwait(false);
             using var detector = await PersonDetector.LoadAsync(token).ConfigureAwait(false);
             using var staging = ToolStaging.Create();
 
-            var staged = await Dispatcher.UIThread.InvokeAsync(() =>
+            var staged = await RunOnUiAsync(() =>
             {
                 var list = new List<(PreviewCard Card, string Name)>();
                 var index = 0;
@@ -893,39 +931,49 @@ public partial class MainViewModel : ObservableObject
                         continue;
                     var name = $"thumb-{index++}.png";
                     using var file = File.OpenWrite(Path.Combine(staging.Folder, name));
-                    card.Image.Save(file);
+                    card.Image.Save(file, PngBitmapEncoderOptions.Default);
                     list.Add((card, name));
                 }
                 return list;
-            });
+            }).ConfigureAwait(false);
 
-            if (!ReferenceEquals(Probe, probe))
+            if (staged.Count == 0 || !ReferenceEquals(Probe, probe))
                 return;
 
-            ShowWork(L.T("Checking people…"), indeterminate: false);
+            await RunOnUiAsync(() =>
+            {
+                if (ReferenceEquals(Probe, probe))
+                    ShowWork(L.T("Checking people…"), indeterminate: false);
+            }).ConfigureAwait(false);
             try
             {
-                var progress = new Progress<FetchProgress>(update =>
+                var progress = new Progress<FetchProgress>(update => PostOnUi(() =>
                 {
+                    if (!ReferenceEquals(Probe, probe))
+                        return;
                     ProgressText = update.Status;
                     if (update.HasPercent)
                         Progress = update.Percent;
-                });
+                }));
                 var found = await PeopleSorter.ClassifyAsync(
                     staging.Folder,
                     staged.Select(pair => pair.Name).ToList(),
                     (path, ct) => Task.Run(() => detector.CheckImage(path), ct),
                     progress,
                     token).ConfigureAwait(false);
-                var uncheckedCount = ApplyPreviewCheck(
-                    staged.ToDictionary(pair => pair.Name, pair => pair.Card),
-                    found);
+                var uncheckedCount = await RunOnUiAsync(() =>
+                    ReferenceEquals(Probe, probe)
+                        ? ApplyPreviewCheck(staged.ToDictionary(pair => pair.Name, pair => pair.Card), found)
+                        : 0).ConfigureAwait(false);
                 AppLog.Info($"preview check: {staged.Count} photos, {uncheckedCount} without people unchecked");
             }
             finally
             {
-                if (ReferenceEquals(Probe, probe))
-                    HideWork();
+                await RunOnUiAsync(() =>
+                {
+                    if (ReferenceEquals(Probe, probe))
+                        HideWork();
+                }).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -938,10 +986,38 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
-            if (_peopleCts == cts)
-                _peopleCts = null;
+            lock (_peopleGate)
+            {
+                if (_peopleCts == cts)
+                    _peopleCts = null;
+            }
             cts.Dispose();
         }
+    }
+
+    private static Task RunOnUiAsync(Action action)
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
+
+    private static Task<T> RunOnUiAsync<T>(Func<T> action)
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+            return Task.FromResult(action());
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
+
+    private static void PostOnUi(Action action)
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+            action();
+        else
+            Dispatcher.UIThread.Post(action);
     }
 
     /// <summary>Unchecks the reviewed photos without people. Returns how many changed.</summary>
@@ -966,7 +1042,8 @@ public partial class MainViewModel : ObservableObject
     private void ClearResult()
     {
         // Every key typed in the link box lands here, mostly with nothing to clear.
-        _peopleCts?.Cancel();
+        lock (_peopleGate)
+            _peopleCts?.Cancel();
         if (Probe is null && !HasPreview && PreviewCards.Count == 0)
             return;
         Probe = null;
